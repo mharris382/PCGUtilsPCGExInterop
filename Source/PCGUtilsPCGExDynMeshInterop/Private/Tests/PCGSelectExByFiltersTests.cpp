@@ -24,9 +24,14 @@ namespace PCGSelectExByFiltersTests
 	using namespace UE::Geometry;
 
 	/**
-	 * A PCGEx Numeric Compare filter: OperandA <Comparison> (a constant, or an attribute when OperandBAttribute is
-	 * set). The factory class is not exported, so it is made by name and configured through reflection, exactly the
-	 * fields its provider node would copy in.
+	 * A PCGEx Numeric Compare filter: OperandA <Comparison> Operand B, where Operand B is a constant, or an attribute
+	 * when OperandBAttribute is set. The factory class is not exported, so it is made by name and configured through
+	 * reflection, exactly the fields its provider node would copy in.
+	 *
+	 * Operand B is the shorthand Config.OperandBValue (Input, Constant, Attribute) since PCGEx's 2026-09-26 shorthand
+	 * migration. The old OperandBConstant / CompareAgainst / OperandB fields still exist as _DEPRECATED properties
+	 * that UHT registers under their old names, so writing them by name succeeds and the filter silently compares
+	 * against 0: the first version of this test did exactly that. Each field is therefore required to exist here.
 	 */
 	const UPCGExPointFilterFactoryData* MakeNumericCompare(
 		const TCHAR* OperandA, const TCHAR* Comparison, double OperandB, const TCHAR* OperandBAttribute = nullptr)
@@ -45,32 +50,30 @@ namespace PCGSelectExByFiltersTests
 		void* Config = ConfigProperty->ContainerPtrToValuePtr<void>(Factory);
 		const UScriptStruct* ConfigStruct = ConfigProperty->Struct;
 
-		auto Selector = [&](const TCHAR* Name) -> FPCGAttributePropertyInputSelector*
+		const FStructProperty* OperandAProperty = FindFProperty<FStructProperty>(ConfigStruct, TEXT("OperandA"));
+		const FProperty* ComparisonProperty = FindFProperty<FProperty>(ConfigStruct, TEXT("Comparison"));
+		const FStructProperty* OperandBProperty = FindFProperty<FStructProperty>(ConfigStruct, TEXT("OperandBValue"));
+		if (!OperandAProperty || !ComparisonProperty || !OperandBProperty)
 		{
-			const FStructProperty* Property = FindFProperty<FStructProperty>(ConfigStruct, Name);
-			return Property ? Property->ContainerPtrToValuePtr<FPCGAttributePropertyInputSelector>(Config) : nullptr;
-		};
-		auto Import = [&](const TCHAR* Name, const TCHAR* Value)
-		{
-			if (const FProperty* Property = FindFProperty<FProperty>(ConfigStruct, Name))
-			{
-				Property->ImportText_InContainer(Value, Config, Factory, PPF_None);
-			}
-		};
-
-		if (FPCGAttributePropertyInputSelector* A = Selector(TEXT("OperandA")))
-		{
-			A->Update(OperandA);
+			return nullptr;
 		}
-		Import(TEXT("Comparison"), Comparison);
-		Import(TEXT("OperandBConstant"), *FString::SanitizeFloat(OperandB));
+		void* OperandBValue = OperandBProperty->ContainerPtrToValuePtr<void>(Config);
+		const UScriptStruct* ShorthandStruct = OperandBProperty->Struct;
+		const FProperty* InputProperty = FindFProperty<FProperty>(ShorthandStruct, TEXT("Input"));
+		const FProperty* ConstantProperty = FindFProperty<FProperty>(ShorthandStruct, TEXT("Constant"));
+		const FStructProperty* AttributeProperty = FindFProperty<FStructProperty>(ShorthandStruct, TEXT("Attribute"));
+		if (!InputProperty || !ConstantProperty || !AttributeProperty)
+		{
+			return nullptr;
+		}
+
+		OperandAProperty->ContainerPtrToValuePtr<FPCGAttributePropertyInputSelector>(Config)->Update(OperandA);
+		ComparisonProperty->ImportText_InContainer(Comparison, Config, Factory, PPF_None);
+		ConstantProperty->ImportText_InContainer(*FString::SanitizeFloat(OperandB), OperandBValue, Factory, PPF_None);
+		InputProperty->ImportText_InContainer(OperandBAttribute ? TEXT("Attribute") : TEXT("Constant"), OperandBValue, Factory, PPF_None);
 		if (OperandBAttribute)
 		{
-			Import(TEXT("CompareAgainst"), TEXT("Attribute"));
-			if (FPCGAttributePropertyInputSelector* B = Selector(TEXT("OperandB")))
-			{
-				B->Update(OperandBAttribute);
-			}
+			AttributeProperty->ContainerPtrToValuePtr<FPCGAttributePropertyInputSelector>(OperandBValue)->Update(OperandBAttribute);
 		}
 		return Factory;
 	}

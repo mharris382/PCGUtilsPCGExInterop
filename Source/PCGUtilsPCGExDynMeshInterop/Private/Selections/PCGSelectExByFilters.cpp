@@ -3,20 +3,17 @@
 #include "Selections/PCGSelectExByFilters.h"
 
 #include "Async/ParallelFor.h"
-#include "Containers/PCGExManagedObjects.h"
-#include "Core/PCGExContext.h"
-#include "Core/PCGExFilterTypeSets.h"
-#include "Core/PCGExMTCommon.h"
 #include "Core/PCGExPointFilter.h"
 #include "Data/PCGDynamicMeshData.h"
-#include "Data/PCGExData.h"
-#include "Data/PCGExPointIO.h"
 #include "Data/PCGPointArrayData.h"
 #include "DynamicMesh/DynamicMesh3.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "DynamicMesh/PCGUtilsDynMeshAttributeHelpers.h"
 #include "Elements/PCGUtilsDynMeshSpaceHelpers.h"
+#include "Filters/PCGUtilsExFilterRunner.h"
 #include "Helpers/PCGHelpers.h"
+#include "Helpers/PCGUtilsParallelInputs.h"
+#include "UObject/StrongObjectPtr.h"
 #include "Metadata/PCGMetadata.h"
 #include "Metadata/PCGMetadataDomain.h"
 #include "PCGContext.h"
@@ -28,31 +25,13 @@
 
 #define LOCTEXT_NAMESPACE "PCGSelectExByFilters"
 
-namespace
+namespace PCGSelectExByFiltersPrivate
 {
-	/** Releases a context the way PCG does, whether or not something still holds its handle. */
-	struct FReleaseContext
-	{
-		void operator()(FPCGContext* InContext) const { FPCGContext::Release(InContext); }
-	};
-
 	/**
-	 * PCGEx filters are initialized against a PCGEx context, and a Selector is evaluated inside whichever node
-	 * consumes it, whose context is a plain FPCGContext. So each evaluation runs the filters in a short-lived PCGEx
-	 * context that borrows the consumer's execution source and node: target-actor lookups resolve, and filter
-	 * errors land on the node that evaluated the Selector.
+	 * The filters run in a short-lived PCGEx context that borrows the consumer's execution source and node
+	 * (PCGUtilsExFilterRunner): target-actor lookups resolve, and filter errors land on the node that evaluated the
+	 * Selector.
 	 */
-	TUniquePtr<FPCGExContext, FReleaseContext> MakeFilterContext(const FPCGContext* Consumer)
-	{
-		TUniquePtr<FPCGExContext, FReleaseContext> FilterContext(new FPCGExContext());
-		if (Consumer)
-		{
-			FilterContext->ExecutionSource = Consumer->ExecutionSource;
-			FilterContext->Node = Consumer->Node;
-		}
-		return FilterContext;
-	}
-
 	class FSelectExByFiltersOperation final : public FPCGUtilsDynMeshSelectionOperation
 	{
 	public:
@@ -88,9 +67,8 @@ namespace
 				? PCGUtilsDynMeshSpaceHelpers::ResolveMeshActorTransform(Context, InSelectionContext.MeshData, true)
 				: FTransform::Identity;
 
-			// Declared first so it is released last, after every PCGEx object that refers to it.
-			const TUniquePtr<FPCGExContext, FReleaseContext> FilterContext = MakeFilterContext(Context);
-			UPCGPointArrayData* Points = FilterContext->ManagedObjects->New<UPCGPointArrayData>();
+			// Held for the run: evaluation may be on a worker of a parallel node, so allocate as those do.
+			const TStrongObjectPtr<UPCGPointArrayData> Points(PCGUtilsAsyncObjects::NewObject<UPCGPointArrayData>(Context));
 			if (!Points)
 			{
 				PCGLog::LogErrorOnGraph(LOCTEXT("NoPoints", "SelectEx | By Filters could not create the vertex points it filters."), Context);
@@ -98,22 +76,12 @@ namespace
 			}
 			FillPoints(*Points, Mesh, InSelectionContext.MeshData, VertexIDs, MeshToPoints);
 
-			const TSharedRef<PCGExData::FPointIO> Source = MakeShared<PCGExData::FPointIO>(FilterContext->GetWeakSelfHandle(), Points);
-			const TSharedRef<PCGExData::FFacade> Facade = MakeShared<PCGExData::FFacade>(Source);
-			Facade->bSupportsScopedGet = false;
-
-			const TSharedRef<PCGExPointFilter::FManager> Manager = MakeShared<PCGExPointFilter::FManager>(Facade);
-			if (!Manager->Init(FilterContext.Get(), Factory->Filters))
+			TArray<int8> Results;
+			if (!PCGUtilsExFilterRunner::TestPoints(Context, Factory->Filters, Points.Get(), LOCTEXT("SelectExTitle", "SelectEx | By Filters"), Results)
+				|| Results.Num() != VertexIDs.Num())
 			{
-				PCGLog::LogErrorOnGraph(FText::Format(LOCTEXT("FiltersFailed",
-					"SelectEx | By Filters: none of the {0} connected filters could initialize against the mesh's vertex points; the filters' own errors say why."),
-					FText::AsNumber(Factory->Filters.Num())), Context);
 				return false;
 			}
-
-			TArray<int8> Results;
-			Results.Init(0, VertexIDs.Num());
-			Manager->Test(PCGExMT::FScope(0, VertexIDs.Num()), Results, /*bParallel=*/true);
 			for (int32 Index = 0; Index < VertexIDs.Num(); ++Index)
 			{
 				Passed[VertexIDs[Index]] = Results[Index] != 0;
@@ -169,7 +137,7 @@ namespace
 
 TSharedPtr<FPCGUtilsDynMeshSelectionOperation> UPCGSelectExByFiltersFactoryData::CreateNativeOperationInternal() const
 {
-	return MakeShared<FSelectExByFiltersOperation>(this);
+	return MakeShared<PCGSelectExByFiltersPrivate::FSelectExByFiltersOperation>(this);
 }
 
 void UPCGSelectExByFiltersFactoryData::AddToCrc(FArchiveCrc32& Ar, bool bFullDataCrc) const
@@ -215,26 +183,11 @@ TArray<FPCGPinProperties> UPCGSelectExByFiltersProviderSettings::SourceInputPinP
 UPCGUtilsDynMeshFactoryData* UPCGSelectExByFiltersProviderSettings::CreateFactory(
 	FPCGContext* InContext, UPCGUtilsDynMeshFactoryData* InFactory) const
 {
+	// Cluster (vtx/edge) filters need a cluster; a mesh's vertices are plain points. Each refusal names its input.
 	TArray<TObjectPtr<const UPCGExPointFilterFactoryData>> Filters;
-	const TArray<FPCGTaggedData> Inputs = InContext->InputData.GetInputsByPin(PCGExFilters::Labels::SourceFiltersLabel);
-	for (int32 Index = 0; Index < Inputs.Num(); ++Index)
+	if (!PCGUtilsExFilterRunner::GatherPointFilters(InContext, PCGExFilters::Labels::SourceFiltersLabel,
+		LOCTEXT("SelectExNodeTitle", "SelectEx | By Filters"), Filters))
 	{
-		const UPCGExPointFilterFactoryData* Filter = Cast<const UPCGExPointFilterFactoryData>(Inputs[Index].Data);
-		// Cluster (vtx/edge) filters need a cluster; a mesh's vertices are plain points.
-		if (!Filter || !PCGExFactories::PointFilters().Contains(Filter->GetDataTypeId()))
-		{
-			PCGLog::LogErrorOnGraph(FText::Format(LOCTEXT("NotAPointFilter",
-				"SelectEx | By Filters: Filters input {0} ({1}) is not a point or data filter; cluster filters cannot run on mesh vertices."),
-				FText::AsNumber(Index), FText::FromString(GetNameSafe(Inputs[Index].Data ? Inputs[Index].Data->GetClass() : nullptr))),
-				InContext);
-			return nullptr;
-		}
-		Filters.Add(Filter);
-	}
-	if (Filters.IsEmpty())
-	{
-		PCGLog::LogErrorOnGraph(LOCTEXT("MissingFilters",
-			"SelectEx | By Filters needs at least one PCGEx filter on its Filters pin."), InContext);
 		return nullptr;
 	}
 

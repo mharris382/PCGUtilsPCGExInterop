@@ -152,6 +152,21 @@ bool FPCGUtilsPCGExDynMeshInteropPaletteTest::RunTest(const FString&)
 			continue;
 		}
 
+		// A fifth family: SelectorEx |, the PCGEx twin of PCGUtils' domain-agnostic Selector |. One node per domain
+		// entry, so unlike the DynMesh families these do answer a GC search (the (GC) entry) and a Voxel one.
+		if (Entry.Label.StartsWith(TEXT("SelectorEx | ")))
+		{
+			const FString Name = Entry.Label.RightChop(FString(TEXT("SelectorEx | ")).Len());
+			TestTrue(*FString::Printf(TEXT("%s ends with its domain"), *Where),
+				Name.EndsWith(TEXT(" (Voxel)")) || Name.EndsWith(TEXT(" (DynMesh)")) || Name.EndsWith(TEXT(" (GC)")));
+			TestFalse(*FString::Printf(TEXT("%s name omits select/selection/selector"), *Where), Name.ToLower().Contains(TEXT("select")));
+			TestTrue(*FString::Printf(TEXT("'Selector' finds %s"), *Where), Matches(Entry.SearchText, TEXT("Selector")));
+			TestTrue(*FString::Printf(TEXT("'PCGEx' finds %s"), *Where), Matches(Entry.SearchText, TEXT("PCGEx")));
+			TestTrue(*FString::Printf(TEXT("'Filter' finds %s"), *Where), Matches(Entry.SearchText, TEXT("Filter")));
+			TestFalse(*FString::Printf(TEXT("%s subtitle is not a qualified enum value"), *Where), Entry.Subtitle.Contains(TEXT("::")));
+			continue;
+		}
+
 		// Three families, each the PCGEx twin of a PCGUtils one: DynMeshEx | for DynMesh elements, PainterEx | for
 		// Painters, SelectEx | for Selectors.
 		const bool bPainter = Entry.Label.StartsWith(TEXT("PainterEx | "));
@@ -214,14 +229,18 @@ bool FPCGUtilsPCGExDynMeshInteropPaletteTest::RunTest(const FString&)
 	}
 
 	TestTrue(TEXT("DynMeshEx | Realize Builders is exposed"), bFoundRealizeBuilders);
-	TestTrue(TEXT("PainterEx | Noise is exposed"), Entries.ContainsByPredicate([](const FEntry& Entry)
-	{
-		return Entry.Label == TEXT("PainterEx | Noise");
-	}));
 	TestTrue(TEXT("SelectEx | By Filters is exposed"), Entries.ContainsByPredicate([](const FEntry& Entry)
 	{
 		return Entry.Label == TEXT("SelectEx | By Filters");
 	}));
+	for (const TCHAR* Domain : { TEXT("Voxel"), TEXT("DynMesh"), TEXT("GC") })
+	{
+		const FString Label = FString::Printf(TEXT("SelectorEx | By Filters (%s)"), Domain);
+		TestTrue(*FString::Printf(TEXT("%s is exposed"), *Label), Entries.ContainsByPredicate([&Label](const FEntry& Entry)
+		{
+			return Entry.Label == Label;
+		}));
+	}
 	TestTrue(TEXT("PCGEx | Filter : Mesh Occlusion is exposed"), Entries.ContainsByPredicate([](const FEntry& Entry)
 	{
 		return Entry.Label == TEXT("PCGEx | Filter : Mesh Occlusion");

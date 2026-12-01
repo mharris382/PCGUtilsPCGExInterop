@@ -14,24 +14,6 @@ In the Details panel, assigning a collection turns `Category` into a dropdown of
 
 From C++, `IsValid()` checks that the collection loads and an entry uses the category, `LoadCollection()` loads it, and `GetCategoryNames(Collection)` returns the sorted category list the dropdown shows.
 
-## PainterEx | Noise
-
-A PCGUtils Painter that samples a stack of PCGEx Noise3D definitions (Perlin, Simplex, Worley, FBM, ...) at every
-DynMesh vertex: Uber Noise, but writing a Painter value per vertex instead of an attribute per point. It replaces
-`DynMesh To Points -> Uber Noise -> Painter by Vertex ID` with one node, and plugs into any Painter consumer or
-composite (Paint DynMesh Vertex Color, Painter | Blend, Painter | Blur, ...).
-
-- **Noises**: any number of Noise3D definitions, stacked exactly as Uber Noise stacks them: stable by Priority,
-  each with its own weight and blend mode. The generator is built from the stored definitions when the Painter is
-  evaluated, because a Painter runs inside its consumer, long after its own node.
-- **Value Type**: Scalar paints the noise's double value (the consumer broadcasts it to its Write Channels); Color
-  paints its Vector4 value as RGBA on the enabled **Color Channels**.
-- **Space**: World (default) samples each vertex's world position, matching Uber Noise on points from DynMesh To
-  Points; DynMesh Local keeps the pattern fixed to the mesh as it moves.
-- Uber Noise's Mutate mode has no setting here; blend the noise with another Painter through Painter | Blend.
-
-Palette family: `PainterEx | `, the PCGEx twin of PCGUtils' `Painter | `, listed beside the PCGUtils Painters.
-
 ## SelectEx | By Filters
 
 A DynMesh Selector that selects the vertices passing a stack of PCGEx point or data filters. It replaces
@@ -60,6 +42,48 @@ and node, so target-actor lookups resolve and filter errors land on the consumin
 
 Palette family: `SelectEx | `, the PCGEx twin of PCGUtils' `Select | `.
 
+Status (2026-12-01): the node's test configured Numeric Compare through the fields PCGEx deprecated in its shorthand
+migration (`OperandBConstant`, `CompareAgainst`, `OperandB`). Those still exist under their old names, so the test
+silently compared against 0 and could never have passed; the node itself was never verified working. The test now
+writes `Config.OperandBValue` (`Input`, `Constant`, `Attribute`) and requires each field to exist. The node's filter
+running moved to the shared `PCGUtilsExFilterRunner`, unchanged in behaviour; existing graphs keep working.
+
+## SelectorEx | By Filters
+
+PCGEx filters as a selector of any domain. One node, in the palette three times: `SelectorEx | By Filters (Voxel)`,
+`(DynMesh)` and `(GC)`. **Domain** on the node says which, and so what comes out: a Voxel Selector, a DynMesh
+Selector or a GC Selection. It is a PCGUtils point selector (`Docs/PCGUtilsSelectors.md` in PCGUtils), so it has the
+domain's conversion settings (cell, edge, triangle or piece points; the Match rule) and Invert.
+
+Input pin `Filters` (required): PCGEx point, data or group filters, ANDed in PCGEx order as Uber Filter runs them.
+
+**Automatic insertion.** Drag a wire from any PCGEx point, data or group filter (a `Filter :` node's output) onto a
+Voxel Selector, DynMesh Selector or GC Selection pin of any PCGUtils node: the node is inserted between them, set to
+that pin's domain. The module registers this with PCGUtils' conversion registry at startup.
+
+What the filters see, per element: the points the domain's conversion makes, with **$Position** in world space,
+the point's **bounds** and a **$Seed** from the position. Rotation is identity and there are no attributes, so
+filters reading attributes or `$Rotation` find nothing. For DynMesh vertex colors, normals or the mesh's @Data, use
+`SelectEx | By Filters`.
+
+Errors, each naming the input index: an input that is not a PCGEx filter; a cluster (vtx/edge) filter (they need a
+cluster, and are also not offered automatic insertion); no filter connected; no filter initializing against the
+points.
+
+Cost: voxel consumers ask about empty cells one at a time, and each such question runs the filter stack on one
+point. Prefer it on filled-cell work or small grids.
+
+Tests: `PCGUtils.PCGExInterop.SelectorExByFilters.Conversions`, `.AutoInsert`, `.Selects`, `.Node`.
+
+**Not yet compiled.** Written 2026-12-01 against the checked-out PCGEx headers while this plugin could not be built
+in the scratch host (it has no PCGEx). The PCGUtils side (registry, type-info hooks) is compiled and tested.
+
+## Shared filter runner
+
+`PCGUtilsExFilterRunner` (`Filters/PCGUtilsExFilterRunner.h`) runs PCGEx point filters outside a PCGEx node: it
+gathers and validates a filter pin (`GatherPointFilters`) and tests a point set (`TestPoints`) in a short-lived PCGEx
+context that borrows the consumer's execution source and node. Both By Filters nodes use it.
+
 ## Filter : Mesh Occlusion
 
 A PCGEx point filter that passes points whose ray hits the DynMeshes on its **Occluders** pin (**Result** =
@@ -78,35 +102,10 @@ A point with a zero direction fails. With no occluder triangles the filter follo
 node is not cached, because its spatial indexes are built from that run's meshes. Listed as
 `PCGEx | Filter : Mesh Occlusion` among the PCGEx filters.
 
-## PointEx | Assign Value From Noise
+## Removed: the noise nodes (2026-11-30)
 
-One node for a chain that otherwise takes four or five: Uber Noise -> random offset -> clamp -> remap -> curve ->
-scale by attribute -> Lerp(Min, Max, noise) -> write.
-
-- **Noises** (required): PCGEx Noise3D definitions, stacked by Priority with their own weights and blend modes,
-  exactly as Uber Noise stacks them. Sampled at each point's position.
-- **Noise shaping**, in this order:
-  - **Random Offset** (off): adds a random value in [-amount, +amount] per point, seeded by the point's seed and
-    the node's Seed.
-  - **Clamp** (on, 0-1): holds the offset noise inside [Clamp Min, Clamp Max].
-  - **Remap** (on, band 0-1): the [Remap In Min, Remap In Max] band of the noise becomes 0 -> 1; anything outside
-    is held at 0 or 1. A narrow band sharpens the noise, In Min above In Max inverts it, an equal pair is a hard
-    step. **Use Remap Curve** then shapes the 0-1 value.
-  - **Scale By Attribute** (off): multiplies by a per-point attribute (**Scale Attribute Name**), e.g. a falloff.
-- **Lerp**: **Value Type** Scalar, Vector 2, Vector, Vector 4 or Rotator, with **Min** and **Max** each a constant
-  or a per-point attribute. A Rotator lerps pitch, yaw and roll separately, so Min 0 / Max 360 yaw gives any heading.
-- **Output Attribute Name** (`$Density`): attribute or point property to write; a missing attribute is created as
-  the Value Type, an existing one keeps its type when the result converts (double to `$Density`'s float, Rotator to
-  `$Rotation`'s quaternion). **Write Noise** (off) also writes the shaped 0-1 noise to **Noise Attribute Name**.
-
-The output is the input duplicated with these values written, so other attributes, tags and properties are kept.
-
-## Filter : Shaped Noise
-
-PCGEx's Filter : Noise with the same shaping steps in front of the comparison (random offset, clamp, remap band
-and curve, scale by attribute), so a noise filter no longer has to be swapped out when it needs remapping. The
-shaped noise is compared (default `>= 0.5`) against a constant or a per-point attribute. **Seed** drives the
-random offset. Works in any PCGEx node that takes filters. Listed as `PCGEx | Filter : Shaped Noise`.
-
-Both nodes share `FPCGUtilsExNoiseShapingDetails` (`Noise/PCGUtilsExNoiseShaping.h`), which also offers
-`PCGUtilsExNoise::FFactoryNoiseGenerator` for sampling PCGEx noise in a plain PCG element.
+`PainterEx | Noise`, `PointEx | Assign Value From Noise` and `Filter : Shaped Noise` (with their shared noise
+shaping code and tests) were removed. They stopped compiling against the PCGEx Noise3D API of 2026-11-30
+(`GenerateParallel`, `GetVector4` and the weights array changed) and never worked correctly. They are to be
+rebuilt against the new API; the last version is in git at commit `df3dca0`. A graph that used one shows a
+missing node.

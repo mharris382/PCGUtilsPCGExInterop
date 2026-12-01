@@ -204,7 +204,7 @@ bool FPCGDynMeshExMergeElement::ExecuteInternal(FPCGContext* Context) const
 				Context);
 			return true;
 		}
-		PCGExMatching::Helpers::GetMatchingSourcePartitions(Matcher, StandIns, Groups, Settings->bExclusiveGroups, nullptr);
+		PCGExMatching::Helpers::GetMatchingSourcePartitions(Matcher, Groups, Settings->bExclusiveGroups, nullptr);
 	}
 
 	for (TArray<int32>& Group : Groups)

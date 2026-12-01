@@ -33,7 +33,12 @@ public class PCGUtilsPCGExDynMeshInterop : ModuleRules
                 // SelectEx | By Filters runs PCGEx point and data filters over a mesh's vertices.
                 "PCGExFilters",
                 // Vertex color helpers (PCGUtilsDynMeshAttributeHelpers).
-                "PCGUtils"
+                "PCGUtils",
+                // SelectorEx | By Filters is a point selector node, wrapped per domain (Voxel, DynMesh, GC).
+                "PCGUtilsSelectors",
+                // It registers conversions against the Voxel and GC selector pin types, and its tests build both.
+                "PCGUtilsVoxel",
+                "PCGUtilsFracture"
             }
         );
 
@@ -42,5 +47,8 @@ public class PCGUtilsPCGExDynMeshInterop : ModuleRules
             {
             }
         );
+
+        // The GC selector headers reached through PCGUtilsSelectors name FGeometryCollection, which lives in Chaos.
+        SetupModulePhysicsSupport(Target);
     }
 }
