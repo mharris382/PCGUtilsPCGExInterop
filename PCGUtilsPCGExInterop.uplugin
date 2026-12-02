@@ -27,6 +27,11 @@
             "LoadingPhase": "PostDefault"
         },
         {
+            "Name": "PCGUtilsPCGExPhysicsFields",
+            "Type": "Runtime",
+            "LoadingPhase": "PostDefault"
+        },
+        {
             "Name": "PCGUtilsPCGExInteropEditor",
             "Type": "Editor",
             "LoadingPhase": "PostDefault"
