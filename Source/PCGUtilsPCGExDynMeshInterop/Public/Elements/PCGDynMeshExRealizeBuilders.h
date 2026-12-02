@@ -44,7 +44,7 @@ public:
 	 * unmatched-output and match-limit options - which exist for nodes that forward whole data sets - are
 	 * not offered. A seed that matches no Builder simply produces no geometry, and is reported on the graph.
 	 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Matching", meta=(PCG_NotOverridable))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Settings", meta=(PCG_NotOverridable))
 	FPCGExMatchingDetails DataMatching =
 		FPCGExMatchingDetails(EPCGExMatchingDetailsUsage::Filter, EPCGExMapMatchMode::All);
 

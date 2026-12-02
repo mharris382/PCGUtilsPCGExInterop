@@ -54,12 +54,12 @@ public:
 	 * options, which exist for nodes that pair two different inputs, are not offered. A mesh that matches no
 	 * other is a group of one and passes through.
 	 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Matching", meta=(PCG_NotOverridable))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Settings", meta=(PCG_NotOverridable))
 	FPCGExMatchingDetails DataMatching =
 		FPCGExMatchingDetails(EPCGExMatchingDetailsUsage::Filter, EPCGExMapMatchMode::Disabled);
 
 	/** Each mesh joins one group only, the first it matches. Off: a mesh is merged into every group it matches. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Matching", AdvancedDisplay, meta=(PCG_Overridable))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Settings", AdvancedDisplay, meta=(PCG_Overridable))
 	bool bExclusiveGroups = true;
 
 protected:

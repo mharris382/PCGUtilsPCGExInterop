@@ -47,7 +47,7 @@ namespace PCGSelectorExByFiltersPins
  * attributes or $Rotation find nothing. For DynMesh vertex colors, normals and the mesh's @Data use
  * SelectEx | By Filters.
  */
-UCLASS(BlueprintType, ClassGroup=(Procedural), Category="PCGUtils|Selectors", PrioritizeCategories="Domain",
+UCLASS(BlueprintType, ClassGroup=(Procedural), Category="PCGUtils|Selectors",
 	meta=(Keywords="Selector SelectorEx PCGEx Filter Filters Uber Point Points Predicate"))
 class PCGUTILSPCGEXDYNMESHINTEROP_API UPCGSelectorExByFiltersSettings : public UPCGUtilsPointSelectorProviderSettings
 {
