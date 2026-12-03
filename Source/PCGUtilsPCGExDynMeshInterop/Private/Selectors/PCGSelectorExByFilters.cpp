@@ -5,13 +5,11 @@
 #include "Conversions/PCGUtilsConversionRegistry.h"
 #include "Core/PCGExPointFilter.h"
 #include "Data/PCGBasePointData.h"
-#include "Factories/PCGUtilsDynMeshSelectionFactory.h"
-#include "Factories/PCGUtilsGeometryCollectionSelectionFactory.h"
 #include "Filters/PCGUtilsExFilterRunner.h"
 #include "PCGContext.h"
 #include "PCGPin.h"
 #include "Points/PCGUtilsElementPoints.h"
-#include "Selectors/PCGVoxelSelector.h"
+#include "Selectors/PCGUtilsPointSelector.h"
 #include "Utils/PCGLogErrors.h"
 
 #define LOCTEXT_NAMESPACE "PCGSelectorExByFilters"
@@ -94,11 +92,11 @@ FText UPCGSelectorExByFiltersSettings::GetDefaultNodeTitle() const
 FText UPCGSelectorExByFiltersSettings::GetNodeTooltipText() const
 {
 	return LOCTEXT("Tooltip",
-		"Selects what passes the connected PCGEx point, data or group filters (ANDed, as in Uber Filter). Domain says "
-		"what is selected and what comes out: voxel cells (a Voxel Selector), DynMesh vertices, edges or triangles (a "
-		"DynMesh Selector) or GC pieces (a GC Selection). Each element is filtered as the points its domain's "
-		"Conversion makes: $Position in world space, the point's bounds and a $Seed from the position; there are no "
-		"attributes and rotation is identity. Cluster filters are not supported. Invert selects everything else.");
+		"Selects what passes the connected PCGEx point, data or group filters (ANDed, as in Uber Filter). The output is "
+		"a Selector for any domain: wire it onto a Voxel, DynMesh or GC selector pin and the matching Selector | To node "
+		"is inserted. Each element is filtered as the points that node's Conversion makes: $Position in world space, "
+		"the point's bounds and a $Seed from the position; there are no attributes and rotation is identity. Cluster "
+		"filters are not supported. Invert selects everything else.");
 }
 #endif
 
@@ -136,23 +134,6 @@ TArray<FPCGPinProperties> UPCGSelectorExByFiltersSettings::InputPinProperties() 
 	return Pins;
 }
 
-TOptional<EPCGUtilsSelectorDomain> PCGSelectorExByFilters::DomainOfSelectorType(const FPCGDataTypeBaseId& SelectorType)
-{
-	if (SelectorType == FPCGVoxelSelectorDataTypeInfo::AsId())
-	{
-		return EPCGUtilsSelectorDomain::Voxel;
-	}
-	if (SelectorType == FPCGUtilsDynMeshSelectionFactoryDataTypeInfo::AsId())
-	{
-		return EPCGUtilsSelectorDomain::DynMesh;
-	}
-	if (SelectorType == FPCGUtilsGeometryCollectionSelectionFactoryDataTypeInfo::AsId())
-	{
-		return EPCGUtilsSelectorDomain::GC;
-	}
-	return {};
-}
-
 void PCGSelectorExByFilters::RegisterConversions()
 {
 	using namespace PCGSelectorExByFiltersPrivate;
@@ -162,39 +143,22 @@ void PCGSelectorExByFilters::RegisterConversions()
 		return;
 	}
 
-	const FPCGDataTypeBaseId SelectorTypes[] = {
-		FPCGVoxelSelectorDataTypeInfo::AsId(),
-		FPCGUtilsDynMeshSelectionFactoryDataTypeInfo::AsId(),
-		FPCGUtilsGeometryCollectionSelectionFactoryDataTypeInfo::AsId(),
-	};
-	for (const FPCGDataTypeBaseId& SelectorType : SelectorTypes)
+	// To the Selector type only. A filter dropped on a Voxel, DynMesh or GC selector pin still works: the registry
+	// chains this conversion with PCGUtils' own Selector -> Selector | To node, and both nodes are inserted.
+	// Exact types, as PCGEx's own set is flat: the cluster filter types derive from the point filter type and
+	// must not be offered a conversion they would only fail at.
+	for (const FPCGDataTypeBaseId& FilterType : PCGUtilsExFilterRunner::PointFilterTypes())
 	{
-		// Exact types, as PCGEx's own set is flat: the cluster filter types derive from the point filter type and
-		// must not be offered a conversion they would only fail at.
-		for (const FPCGDataTypeBaseId& FilterType : PCGUtilsExFilterRunner::PointFilterTypes())
+		FPCGUtilsConversion Conversion;
+		Conversion.FromType = FilterType;
+		Conversion.bExactFromType = true;
+		Conversion.ToType = FPCGUtilsSelectorDataTypeInfo::AsId();
+		Conversion.SettingsClass = UPCGSelectorExByFiltersSettings::StaticClass();
+		Conversion.Message = LOCTEXT("ConversionMessage", "Insert SelectorEx | By Filters to use the filters as a selector");
+		const FPCGUtilsConversionHandle Handle = PCGUtilsConversions::Register(MoveTemp(Conversion));
+		if (Handle != 0)
 		{
-			FPCGUtilsConversion Conversion;
-			Conversion.FromType = FilterType;
-			Conversion.bExactFromType = true;
-			Conversion.ToType = SelectorType;
-			Conversion.SettingsClass = UPCGSelectorExByFiltersSettings::StaticClass();
-			Conversion.Message = LOCTEXT("ConversionMessage", "Insert SelectorEx | By Filters to use the filters as this selector");
-			Conversion.ConfigureNode = [](UPCGSettings* Settings, const FPCGDataTypeBaseId& ToType)
-			{
-				UPCGSelectorExByFiltersSettings* Node = Cast<UPCGSelectorExByFiltersSettings>(Settings);
-				const TOptional<EPCGUtilsSelectorDomain> Domain = DomainOfSelectorType(ToType);
-				if (!Node || !Domain.IsSet())
-				{
-					return false;
-				}
-				Node->Domain = *Domain;
-				return true;
-			};
-			const FPCGUtilsConversionHandle Handle = PCGUtilsConversions::Register(MoveTemp(Conversion));
-			if (Handle != 0)
-			{
-				Handles.Add(Handle);
-			}
+			Handles.Add(Handle);
 		}
 	}
 }

@@ -11,6 +11,7 @@
 #include "Data/Registry/PCGDataTypeRegistry.h"
 #include "DynamicMesh/DynamicMesh3.h"
 #include "Elements/Edit/PCGPruneGeometryCollection.h"
+#include "Elements/PCGSelectorConversions.h"
 #include "Elements/PCGVoxelPattern.h"
 #include "Elements/Selections/PCGBuildDynMeshSelection.h"
 #include "Factories/PCGUtilsDynMeshSelectionFactory.h"
@@ -27,6 +28,7 @@
 #include "Points/PCGUtilsElementPoints.h"
 #include "Selections/GeometrySelection.h"
 #include "Selectors/PCGSelectorExByFilters.h"
+#include "Selectors/PCGUtilsPointSelector.h"
 #include "Selectors/PCGUtilsPointSelectorWrappers.h"
 #include "Selectors/PCGVoxelSelector.h"
 #include "UDynamicMesh.h"
@@ -46,16 +48,16 @@ namespace PCGSelectorExByFiltersTests
 	{
 		const TCHAR* Name;
 		FPCGDataTypeBaseId TargetType;
-		EPCGUtilsSelectorDomain Domain;
+		TSubclassOf<UPCGSettings> ConverterClass;
 		TSubclassOf<UPCGSettings> ConsumerClass;
 	};
 
 	TArray<FSelectorExDomainCase> SelectorExDomainCases()
 	{
 		return {
-			{ TEXT("Voxel"), FPCGVoxelSelectorDataTypeInfo::AsId(), EPCGUtilsSelectorDomain::Voxel, UPCGVoxelPatternSettings::StaticClass() },
-			{ TEXT("DynMesh"), FPCGUtilsDynMeshSelectionFactoryDataTypeInfo::AsId(), EPCGUtilsSelectorDomain::DynMesh, UPCGBuildDynMeshSelectionSettings::StaticClass() },
-			{ TEXT("GC"), FPCGUtilsGeometryCollectionSelectionFactoryDataTypeInfo::AsId(), EPCGUtilsSelectorDomain::GC, UPCGPruneGeometryCollectionSettings::StaticClass() },
+			{ TEXT("Voxel"), FPCGVoxelSelectorDataTypeInfo::AsId(), UPCGSelectorToVoxelSettings::StaticClass(), UPCGVoxelPatternSettings::StaticClass() },
+			{ TEXT("DynMesh"), FPCGUtilsDynMeshSelectionFactoryDataTypeInfo::AsId(), UPCGSelectorToDynMeshSettings::StaticClass(), UPCGBuildDynMeshSelectionSettings::StaticClass() },
+			{ TEXT("GC"), FPCGUtilsGeometryCollectionSelectionFactoryDataTypeInfo::AsId(), UPCGSelectorToGCSettings::StaticClass(), UPCGPruneGeometryCollectionSettings::StaticClass() },
 		};
 	}
 
@@ -194,16 +196,40 @@ bool FPCGSelectorExByFiltersConversionsTest::RunTest(const FString&)
 	const FPCGDataTypeBaseId Offered[] = { FPCGExDataTypeInfoFilterPoint::AsId(), FPCGExDataTypeInfoFilter::AsId(), FPCGExDataTypeInfoFilterCollection::AsId() };
 	const FPCGDataTypeBaseId Refused[] = { FPCGExDataTypeInfoFilterVtx::AsId(), FPCGExDataTypeInfoFilterEdge::AsId() };
 
+	const FPCGDataTypeBaseId SelectorType = FPCGUtilsSelectorDataTypeInfo::AsId();
+
+	// Onto a Selector pin: one conversion, this node.
+	for (const FPCGDataTypeBaseId& Filter : Offered)
+	{
+		FPCGUtilsConversion Conversion;
+		const bool bFound = PCGUtilsConversions::FindConversion(FPCGDataTypeIdentifier(Filter), SelectorType, &Conversion);
+		if (TestTrue(*FString::Printf(TEXT("Selector: %s converts (registered at module startup)"), *Filter.ToString()), bFound))
+		{
+			TestTrue(*FString::Printf(TEXT("Selector: %s converts through SelectorEx | By Filters"), *Filter.ToString()),
+				Conversion.SettingsClass == UPCGSelectorExByFiltersSettings::StaticClass());
+		}
+		TestTrue(*FString::Printf(TEXT("Selector: PCG offers a conversion node for %s"), *Filter.ToString()),
+			Registry.IsCompatible(FPCGDataTypeIdentifier(Filter), FPCGDataTypeIdentifier(SelectorType)) == EPCGDataTypeCompatibilityResult::RequireConversion);
+	}
+	for (const FPCGDataTypeBaseId& Filter : Refused)
+	{
+		TestFalse(*FString::Printf(TEXT("Selector: cluster filter %s is not offered a conversion"), *Filter.ToString()),
+			PCGUtilsConversions::HasConversion(FPCGDataTypeIdentifier(Filter), SelectorType));
+	}
+
+	// Onto a domain's selector pin: two conversions, this node then the domain's Selector | To node.
 	for (const FSelectorExDomainCase& Case : SelectorExDomainCases())
 	{
 		for (const FPCGDataTypeBaseId& Filter : Offered)
 		{
-			FPCGUtilsConversion Conversion;
-			const bool bFound = PCGUtilsConversions::FindConversion(FPCGDataTypeIdentifier(Filter), Case.TargetType, &Conversion);
-			if (TestTrue(*FString::Printf(TEXT("%s: %s converts (registered at module startup)"), Case.Name, *Filter.ToString()), bFound))
+			TArray<FPCGUtilsConversion> Chain;
+			const bool bFound = PCGUtilsConversions::FindConversionChain(FPCGDataTypeIdentifier(Filter), Case.TargetType, Chain);
+			if (TestTrue(*FString::Printf(TEXT("%s: %s converts in two steps"), Case.Name, *Filter.ToString()), bFound && Chain.Num() == 2))
 			{
-				TestTrue(*FString::Printf(TEXT("%s: %s converts through SelectorEx | By Filters"), Case.Name, *Filter.ToString()),
-					Conversion.SettingsClass == UPCGSelectorExByFiltersSettings::StaticClass());
+				TestTrue(*FString::Printf(TEXT("%s: %s goes through SelectorEx | By Filters first"), Case.Name, *Filter.ToString()),
+					Chain[0].SettingsClass == UPCGSelectorExByFiltersSettings::StaticClass());
+				TestTrue(*FString::Printf(TEXT("%s: %s then through the domain's Selector | To node"), Case.Name, *Filter.ToString()),
+					Chain[1].SettingsClass == Case.ConverterClass);
 			}
 			TestTrue(*FString::Printf(TEXT("%s: PCG offers a conversion node for %s"), Case.Name, *Filter.ToString()),
 				Registry.IsCompatible(FPCGDataTypeIdentifier(Filter), FPCGDataTypeIdentifier(Case.TargetType)) == EPCGDataTypeCompatibilityResult::RequireConversion);
@@ -211,10 +237,8 @@ bool FPCGSelectorExByFiltersConversionsTest::RunTest(const FString&)
 		for (const FPCGDataTypeBaseId& Filter : Refused)
 		{
 			TestFalse(*FString::Printf(TEXT("%s: cluster filter %s is not offered a conversion"), Case.Name, *Filter.ToString()),
-				PCGUtilsConversions::FindConversion(FPCGDataTypeIdentifier(Filter), Case.TargetType));
+				PCGUtilsConversions::HasConversion(FPCGDataTypeIdentifier(Filter), Case.TargetType));
 		}
-		TestTrue(*FString::Printf(TEXT("%s: the pin type maps back to its domain"), Case.Name),
-			PCGSelectorExByFilters::DomainOfSelectorType(Case.TargetType) == TOptional<EPCGUtilsSelectorDomain>(Case.Domain));
 	}
 	return true;
 }
@@ -280,25 +304,31 @@ bool FPCGSelectorExByFiltersAutoInsertTest::RunTest(const FString&)
 				}
 			}
 		}
-		if (!TestTrue(*FString::Printf(TEXT("%s: a node is inserted"), Case.Name), Added.IsSet() && Added->Num() == 1 && (*Added)[0]))
+		if (!TestTrue(*FString::Printf(TEXT("%s: two nodes are inserted"), Case.Name), Added.IsSet() && Added->Num() == 2 && (*Added)[0] && (*Added)[1]))
 		{
 			continue;
 		}
 		UPCGNode* Inserted = (*Added)[0];
+		UPCGNode* Converter = (*Added)[1];
 		const UPCGSelectorExByFiltersSettings* SelectorEx = Cast<UPCGSelectorExByFiltersSettings>(Inserted->GetSettings());
-		if (!TestNotNull(*FString::Printf(TEXT("%s: the inserted node is SelectorEx | By Filters"), Case.Name), SelectorEx))
+		if (!TestNotNull(*FString::Printf(TEXT("%s: the first inserted node is SelectorEx | By Filters"), Case.Name), SelectorEx))
 		{
 			continue;
 		}
-		TestTrue(*FString::Printf(TEXT("%s: set to the pin's domain"), Case.Name), SelectorEx->Domain == Case.Domain);
+		TestTrue(*FString::Printf(TEXT("%s: the second is the domain's Selector | To node"), Case.Name),
+			Converter->GetSettings() && Converter->GetSettings()->GetClass() == Case.ConverterClass.Get());
 		TestTrue(*FString::Printf(TEXT("%s: the filter goes to its Filters pin"), Case.Name),
 			SelectorExPinsConnected(FilterPin, Inserted->GetInputPin(PCGSelectorExByFiltersPins::FiltersLabel)));
 		const UPCGPin* Output = Inserted->GetOutputPin(SelectorEx->GetMainOutputPin());
-		if (TestNotNull(*FString::Printf(TEXT("%s: the output pin follows the domain"), Case.Name), Output))
+		if (TestNotNull(*FString::Printf(TEXT("%s: SelectorEx | By Filters has its Selector output"), Case.Name), Output))
 		{
-			TestTrue(*FString::Printf(TEXT("%s: of the selector type"), Case.Name), Output->Properties.AllowedTypes == FPCGDataTypeIdentifier(Case.TargetType));
-			TestTrue(*FString::Printf(TEXT("%s: wired to the selector pin"), Case.Name), SelectorExPinsConnected(Output, SelectorPin));
+			TestTrue(*FString::Printf(TEXT("%s: of the Selector type"), Case.Name), Output->Properties.AllowedTypes == FPCGDataTypeIdentifier(FPCGUtilsSelectorDataTypeInfo::AsId()));
+			TestTrue(*FString::Printf(TEXT("%s: wired to the Selector | To node"), Case.Name),
+				SelectorExPinsConnected(Output, Converter->GetInputPin(PCGUtilsSelectorPins::SelectorLabel)));
 		}
+		TestTrue(*FString::Printf(TEXT("%s: the Selector | To node is wired to the selector pin"), Case.Name),
+			Converter->GetOutputPins().Num() > 0 && SelectorExPinsConnected(Converter->GetOutputPins()[0], SelectorPin));
+		TestTrue(*FString::Printf(TEXT("%s: the selector pin has one wire"), Case.Name), SelectorPin->EdgeCount() == 1);
 	}
 	return true;
 }
@@ -423,25 +453,29 @@ bool FPCGSelectorExByFiltersNodeTest::RunTest(const FString&)
 		}
 	}
 
-	// Each domain: the node emits that domain's selector, holding the filter selector.
-	for (const EPCGUtilsSelectorDomain Domain : { EPCGUtilsSelectorDomain::Voxel, EPCGUtilsSelectorDomain::DynMesh, EPCGUtilsSelectorDomain::GC })
+	// The node emits a Selector: the filter selector itself, on the Selector pin.
 	{
 		UPCGSelectorExByFiltersSettings* Settings = NewObject<UPCGSelectorExByFiltersSettings>();
-		Settings->Domain = Domain;
+		Settings->bInvert = true;
 		const TArray<FPCGTaggedData> Outputs = RunSelectorEx(Settings, { Filter });
-		const UPCGUtilsPointSelectorData* Held = nullptr;
+		const UPCGUtilsExFilterPointSelectorData* FilterSelector = nullptr;
 		for (const FPCGTaggedData& Output : Outputs)
 		{
-			if (const UPCGVoxelPointSelectorData* Voxel = Cast<UPCGVoxelPointSelectorData>(Output.Data)) { Held = Voxel->PointSelector; }
-			if (const UPCGUtilsDynMeshPointSelectorData* DynMesh = Cast<UPCGUtilsDynMeshPointSelectorData>(Output.Data)) { Held = DynMesh->PointSelector; }
-			if (const UPCGUtilsGeometryCollectionPointSelectorData* GC = Cast<UPCGUtilsGeometryCollectionPointSelectorData>(Output.Data)) { Held = GC->PointSelector; }
+			if (const UPCGUtilsExFilterPointSelectorData* Each = Cast<UPCGUtilsExFilterPointSelectorData>(Output.Data))
+			{
+				FilterSelector = Each;
+				TestEqual(TEXT("On the Selector pin"), Output.Pin, PCGUtilsSelectorPins::SelectorLabel);
+			}
 		}
-		const UPCGUtilsExFilterPointSelectorData* FilterSelector = Cast<UPCGUtilsExFilterPointSelectorData>(Held);
-		const FString DomainName = StaticEnum<EPCGUtilsSelectorDomain>()->GetNameStringByValue(static_cast<int64>(Domain));
-		if (TestNotNull(*FString::Printf(TEXT("%s: the node emits its domain's selector holding the filter selector"), *DomainName), FilterSelector))
+		if (TestNotNull(TEXT("The node emits the filter selector"), FilterSelector))
 		{
-			TestEqual(*FString::Printf(TEXT("%s: with the one filter"), *DomainName), FilterSelector->Filters.Num(), 1);
+			TestEqual(TEXT("With the one filter"), FilterSelector->Filters.Num(), 1);
+			TestTrue(TEXT("Of the Selector type"), FilterSelector->GetDataTypeId() == FPCGUtilsSelectorDataTypeInfo::AsId());
+			TestTrue(TEXT("Carrying Invert"), FilterSelector->bInvert);
 		}
+		const TArray<FPCGPinProperties> OutputPins = Settings->AllOutputPinProperties();
+		TestTrue(TEXT("Its output pin is a Selector pin"),
+			OutputPins.Num() > 0 && OutputPins[0].AllowedTypes == FPCGDataTypeIdentifier(FPCGUtilsSelectorDataTypeInfo::AsId()));
 	}
 
 	// Something that is not a filter is refused, naming the input.

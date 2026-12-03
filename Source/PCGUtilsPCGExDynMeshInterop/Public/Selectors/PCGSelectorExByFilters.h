@@ -35,14 +35,14 @@ namespace PCGSelectorExByFiltersPins
 }
 
 /**
- * SelectorEx | By Filters: PCGEx filters as a selector of any domain. In the palette once per domain, as
- * "SelectorEx | By Filters (Voxel)", "(DynMesh)" and "(GC)"; Domain on the node says which, and so what comes out
- * (a Voxel Selector, a DynMesh Selector or a GC Selection).
+ * SelectorEx | By Filters: PCGEx filters as a Selector, which belongs to no one domain. In the palette once. Wired
+ * onto a Voxel Selector, DynMesh Selector or GC Selection pin, the matching Selector | To node is inserted, and that
+ * node's Conversion says how the domain's elements are shown to the filters as points.
  *
- * Dropping a wire from a PCGEx point, data or group filter onto any of those selector pins inserts this node, set
- * to that pin's domain (the module registers the conversion at startup).
+ * Dropping a wire from a PCGEx point, data or group filter onto a Selector pin inserts this node; onto a Voxel,
+ * DynMesh or GC selector pin, this node and the Selector | To node (the module registers the conversion at startup).
  *
- * Each element is filtered as the point(s) its domain's Conversion makes: $Position (world space), the point's
+ * Each element is filtered as the point(s) the Selector | To node's Conversion makes: $Position (world space), the point's
  * bounds, and $Seed from the position. Rotation is identity and there are no attributes, so filters that read
  * attributes or $Rotation find nothing. For DynMesh vertex colors, normals and the mesh's @Data use
  * SelectEx | By Filters.
@@ -67,13 +67,11 @@ protected:
 
 namespace PCGSelectorExByFilters
 {
-	/** The domain whose selector pin type is SelectorType; unset when SelectorType is none of the three. */
-	PCGUTILSPCGEXDYNMESHINTEROP_API TOptional<EPCGUtilsSelectorDomain> DomainOfSelectorType(const FPCGDataTypeBaseId& SelectorType);
-
 	/**
-	 * Registers "PCGEx point, data or group filter -> SelectorEx | By Filters" for the Voxel Selector, DynMesh Selector
-	 * and GC Selection pin types, so the PCG editor inserts the node, set to the pin's domain, when such a filter is
-	 * wired onto one of those pins. Called by the module at startup; idempotent.
+	 * Registers "PCGEx point, data or group filter -> SelectorEx | By Filters" for the Selector pin type, so the PCG
+	 * editor inserts the node when such a filter is wired onto a Selector pin, and this node plus the Selector | To
+	 * node when it is wired onto a Voxel Selector, DynMesh Selector or GC Selection pin. Called by the module at
+	 * startup; idempotent.
 	 */
 	PCGUTILSPCGEXDYNMESHINTEROP_API void RegisterConversions();
 

@@ -38,7 +38,9 @@ public class PCGUtilsPCGExDynMeshInterop : ModuleRules
                 "PCGUtilsSelectors",
                 // It registers conversions against the Voxel and GC selector pin types, and its tests build both.
                 "PCGUtilsVoxel",
-                "PCGUtilsFracture"
+                "PCGUtilsFracture",
+                // Tensor : Voxel Air Flow is a PCGEx tensor solved from voxel sets.
+                "PCGExElementsTensors"
             }
         );
 

@@ -152,13 +152,29 @@ bool FPCGUtilsPCGExDynMeshInteropPaletteTest::RunTest(const FString&)
 			continue;
 		}
 
-		// A fifth family: SelectorEx |, the PCGEx twin of PCGUtils' domain-agnostic Selector |. One node per domain
-		// entry, so unlike the DynMesh families these do answer a GC search (the (GC) entry) and a Voxel one.
+		// PCGEx tensors ("PCGEx | Tensor : ..."), which must read exactly like native PCGEx tensors and sit in the
+		// same menu category as Tensor : Constant, so they are listed beside them and plug into any tensor pin.
+		if (Entry.Label.Contains(TEXT("Tensor : ")))
+		{
+			const UClass* ConstantTensorClass = FindObject<UClass>(nullptr, TEXT("/Script/PCGExElementsTensors.PCGExCreateTensorConstantSettings"));
+			TestTrue(*FString::Printf(TEXT("%s reads like a PCGEx tensor"), *Where), Entry.Label.StartsWith(TEXT("PCGEx | Tensor : ")));
+			if (TestNotNull(TEXT("The PCGEx Tensor : Constant class is loaded"), ConstantTensorClass))
+			{
+				TestEqual(*FString::Printf(TEXT("%s shares the PCGEx tensor menu category"), *Where), Entry.Category,
+					StaticEnum<EPCGSettingsType>()->GetDisplayNameTextByValue(
+						static_cast<int64>(ConstantTensorClass->GetDefaultObject<UPCGSettings>()->GetType())).ToString());
+			}
+			TestTrue(*FString::Printf(TEXT("'Tensor' finds %s"), *Where), Matches(Entry.SearchText, TEXT("Tensor")));
+			TestTrue(*FString::Printf(TEXT("'PCGEx' finds %s"), *Where), Matches(Entry.SearchText, TEXT("PCGEx")));
+			continue;
+		}
+
+		// A fifth family: SelectorEx |, the PCGEx twin of PCGUtils' domain-agnostic Selector |. Each node is in the
+		// palette once: the domain is chosen by the Selector | To node the editor inserts.
 		if (Entry.Label.StartsWith(TEXT("SelectorEx | ")))
 		{
 			const FString Name = Entry.Label.RightChop(FString(TEXT("SelectorEx | ")).Len());
-			TestTrue(*FString::Printf(TEXT("%s ends with its domain"), *Where),
-				Name.EndsWith(TEXT(" (Voxel)")) || Name.EndsWith(TEXT(" (DynMesh)")) || Name.EndsWith(TEXT(" (GC)")));
+			TestFalse(*FString::Printf(TEXT("%s has no per-domain suffix"), *Where), Name.Contains(TEXT("(")));
 			TestFalse(*FString::Printf(TEXT("%s name omits select/selection/selector"), *Where), Name.ToLower().Contains(TEXT("select")));
 			TestTrue(*FString::Printf(TEXT("'Selector' finds %s"), *Where), Matches(Entry.SearchText, TEXT("Selector")));
 			TestTrue(*FString::Printf(TEXT("'PCGEx' finds %s"), *Where), Matches(Entry.SearchText, TEXT("PCGEx")));
@@ -233,18 +249,18 @@ bool FPCGUtilsPCGExDynMeshInteropPaletteTest::RunTest(const FString&)
 	{
 		return Entry.Label == TEXT("SelectEx | By Filters");
 	}));
-	for (const TCHAR* Domain : { TEXT("Voxel"), TEXT("DynMesh"), TEXT("GC") })
+	TestEqual(TEXT("SelectorEx | By Filters is exposed, once"), Entries.FilterByPredicate([](const FEntry& Entry)
 	{
-		const FString Label = FString::Printf(TEXT("SelectorEx | By Filters (%s)"), Domain);
-		TestTrue(*FString::Printf(TEXT("%s is exposed"), *Label), Entries.ContainsByPredicate([&Label](const FEntry& Entry)
-		{
-			return Entry.Label == Label;
-		}));
-	}
+		return Entry.Label == TEXT("SelectorEx | By Filters");
+	}).Num(), 1);
 	TestTrue(TEXT("PCGEx | Filter : Mesh Occlusion is exposed"), Entries.ContainsByPredicate([](const FEntry& Entry)
 	{
 		return Entry.Label == TEXT("PCGEx | Filter : Mesh Occlusion");
 	}));
+	TestEqual(TEXT("PCGEx | Tensor : Voxel Air Flow is exposed, once"), Entries.FilterByPredicate([](const FEntry& Entry)
+	{
+		return Entry.Label == TEXT("PCGEx | Tensor : Voxel Air Flow");
+	}).Num(), 1);
 	return true;
 }
 
