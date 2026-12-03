@@ -7,8 +7,25 @@
 #include "Core/PCGExTensorFactoryProvider.h"
 #include "Core/PCGExTensorOperation.h"
 #include "Fields/PCGUtilsPhysicsFieldSnapshot.h"
+#include "PCGData.h"
 
 #include "PCGUtilsExTensorPhysicsField.generated.h"
+
+/** Where the Physics Field tensor gets its field source actors from. */
+UENUM(BlueprintType)
+enum class EPCGUtilsFieldActorSource : uint8
+{
+	/** Actor references arriving on the Field Actors input pin (for example from Get Actor Property or a graph parameter). */
+	InputPin UMETA(DisplayName="Field Actors Pin"),
+	/** Every actor in the world carrying Field Actor Tag. The Field Actors pin is ignored. */
+	ActorTag UMETA(DisplayName="Actor Tag")
+};
+
+namespace PCGUtilsExTensorPhysicsField
+{
+	/** Label of the input pin carrying references to the field source actors. */
+	const FName FieldActorsPinLabel = FName(TEXT("Field Actors"));
+}
 
 /** Settings shared by the Physics Field tensor's node, factory and operation. */
 USTRUCT(BlueprintType)
@@ -21,8 +38,16 @@ struct PCGUTILSPCGEXPHYSICSFIELDS_API FPCGUtilsExTensorPhysicsFieldConfig : publ
 	{
 	}
 
-	/** Actors carrying this actor tag are the field sources. Required; nothing is sampled without an explicit selection. */
+	/** Where the field source actors come from: the Field Actors pin, or an actor tag. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings)
+	EPCGUtilsFieldActorSource FieldActorSource = EPCGUtilsFieldActorSource::InputPin;
+
+	/** Attribute on the Field Actors pin data holding the actor references (soft object path or string). Required when Field Actor Source is Field Actors Pin. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings, meta=(EditCondition="FieldActorSource==EPCGUtilsFieldActorSource::InputPin", EditConditionHides))
+	FName FieldActorReferenceAttribute = FName(TEXT("ActorReference"));
+
+	/** Actors carrying this actor tag are the field sources, when Field Actor Source is Actor Tag. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings, meta=(EditCondition="FieldActorSource==EPCGUtilsFieldActorSource::ActorTag", EditConditionHides))
 	FName FieldActorTag = FName(TEXT("PCGPhysicsField"));
 
 	/** Which vector physics target to sample. Commands for other targets are ignored. */
@@ -71,6 +96,23 @@ namespace PCGUtilsExTensorPhysicsField
 	/** Turns a field sample into a tensor sample: scale or normalize, rotation from direction, weight, then mutations. */
 	PCGUTILSPCGEXPHYSICSFIELDS_API PCGExTensor::FTensorSample MakeTensorSample(
 		const PCGUtilsPhysicsFields::FFieldSample& InField, const FPCGUtilsExTensorPhysicsFieldConfig& InConfig, const FTransform& InProbe);
+
+	/** What ReadFieldActors found: resolved actors in input order, skipped entries, and the error that stopped it. */
+	struct FFieldActorReadResult
+	{
+		TArray<const AActor*> Actors;
+		TArray<FText> Warnings;
+		int32 Repeats = 0;
+		FText Error;
+	};
+
+	/**
+	 * Game thread. Reads one actor reference per entry (soft object path or string) from AttributeName on every input,
+	 * resolving each to an actor in World. Entries that are empty, unresolved, not actors or in another world are
+	 * skipped with a warning naming the input index, entry index and value; a repeated actor is kept once. Returns
+	 * false, with OutResult.Error, when an input lacks the attribute or it has another type.
+	 */
+	PCGUTILSPCGEXPHYSICSFIELDS_API bool ReadFieldActors(const TArray<FPCGTaggedData>& Inputs, const UWorld* World, FName AttributeName, FFieldActorReadResult& OutResult);
 }
 
 /** Samples a captured physics field snapshot. Thread safe: the snapshot is immutable. */
@@ -113,15 +155,27 @@ class PCGUTILSPCGEXPHYSICSFIELDS_API UPCGUtilsExCreateTensorPhysicsFieldSettings
 public:
 #if WITH_EDITOR
 	PCGEX_NODE_INFOS(TensorPhysicsField, "Tensor : Physics Field",
-		"Samples Chaos physics fields from tagged Field System actors (construction fields, or field node graphs) as a tensor. Re-captures the fields every time the node runs.")
+		"Samples Chaos physics fields (construction fields, or field node graphs) from the actors on the Field Actors pin, or from tagged actors, as a tensor. Re-captures the fields every time the node runs.")
 #endif
 
 	/** Base weight of this tensor when a sampler blends several tensors. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings, meta=(PCG_Overridable))
 	double TensorWeight = 1;
 
-	/** Actors carrying this actor tag are the field sources. Required. */
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings, meta=(PCG_Overridable))
+	/** Where the field source actors come from. Field Actors Pin: the actor references connected to the Field Actors pin. Actor Tag: every actor in the world with Field Actor Tag. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings, meta=(PCG_NotOverridable))
+	EPCGUtilsFieldActorSource FieldActorSource = EPCGUtilsFieldActorSource::InputPin;
+
+	/**
+	 * Attribute read from every data on the Field Actors pin: one actor reference per entry (point or attribute set row).
+	 * Type: soft object path or string holding an actor path. Required when Field Actor Source is Field Actors Pin.
+	 * "ActorReference" matches what Get Actor Data (Get Actor References mode) writes; for Get Actor Property use the property's name.
+	 */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings, meta=(PCG_Overridable, EditCondition="FieldActorSource==EPCGUtilsFieldActorSource::InputPin", EditConditionHides))
+	FName FieldActorReferenceAttribute = FName(TEXT("ActorReference"));
+
+	/** Actors carrying this actor tag are the field sources, when Field Actor Source is Actor Tag. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings, meta=(PCG_Overridable, EditCondition="FieldActorSource==EPCGUtilsFieldActorSource::ActorTag", EditConditionHides))
 	FName FieldActorTag = FName(TEXT("PCGPhysicsField"));
 
 	/** Which vector physics target to sample. Commands for other targets are ignored. */
@@ -170,6 +224,7 @@ public:
 	/** Copies the settings above into a tensor config. */
 	FPCGUtilsExTensorPhysicsFieldConfig MakeConfig() const;
 
+	virtual TArray<FPCGPinProperties> InputPinProperties() const override;
 	virtual UPCGExFactoryData* CreateFactory(FPCGExContext* InContext, UPCGExFactoryData* InFactory) const override;
 
 protected:

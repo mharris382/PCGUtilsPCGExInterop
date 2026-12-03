@@ -15,6 +15,8 @@
 #include "GameFramework/Actor.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "PCGParamData.h"
+#include "Metadata/PCGMetadata.h"
 #include "Tensors/PCGExTensorConstant.h"
 #include "Tensors/PCGUtilsExTensorPhysicsField.h"
 
@@ -372,6 +374,89 @@ bool FPCGUtilsPhysicsFieldActorCaptureTest::RunTest(const FString&)
  * Evidence, not a behaviour contract: what an unmodified FS_MasterField gives in an editor world without PIE.
  * Writes Saved/PhysicsFieldEvidence/FS_MasterField.txt.
  */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPCGUtilsPhysicsFieldActorsPinTest, "PCGUtils.PCGExInterop.PhysicsField.FieldActorsPin", PCGUtilsPhysicsFieldTests::Flags)
+bool FPCGUtilsPhysicsFieldActorsPinTest::RunTest(const FString&)
+{
+	using namespace PCGUtilsExTensorPhysicsField;
+
+	// The node's pins: Field Actors first, then the base's pins.
+	const UPCGUtilsExCreateTensorPhysicsFieldSettings* Settings = GetDefault<UPCGUtilsExCreateTensorPhysicsFieldSettings>();
+	const TArray<FPCGPinProperties> Pins = Settings->InputPinProperties();
+	if (!TestTrue(TEXT("The node has input pins"), Pins.Num() >= 2)) { return false; }
+	TestEqual(TEXT("Field Actors is the first input pin"), Pins[0].Label, FieldActorsPinLabel);
+	TestEqual(TEXT("Field Actors Pin is the default source"), Settings->FieldActorSource, EPCGUtilsFieldActorSource::InputPin);
+
+	FScopedWorld Scoped(EWorldType::Editor);
+	UWorld* World = Scoped.World;
+	auto MakeFieldActor = [World](const FVector& Direction, const float Magnitude)
+	{
+		AActor* Actor = World->SpawnActor<AActor>(); // no tag: the pin selects it
+		UFieldSystemComponent* Field = NewObject<UFieldSystemComponent>(Actor, TEXT("Field"));
+		Field->RegisterComponent();
+		UUniformVector* Uniform = NewObject<UUniformVector>(Actor, TEXT("Uniform"));
+		Uniform->RegisterComponent();
+		Uniform->Magnitude = Magnitude;
+		Uniform->Direction = Direction;
+		Field->AddFieldCommand(true, EFieldPhysicsType::Field_LinearVelocity, nullptr, Uniform);
+		return Actor;
+	};
+	AActor* A = MakeFieldActor(FVector(1, 0, 0), 100.f);
+	AActor* B = MakeFieldActor(FVector(0, 1, 0), 50.f);
+	AActor* NotListed = MakeFieldActor(FVector(0, 0, 1), 9000.f);
+
+	const FName Attribute(TEXT("ActorReference"));
+	UPCGParamData* Paths = NewObject<UPCGParamData>();
+	FPCGMetadataAttribute<FSoftObjectPath>* PathAttribute = Paths->Metadata->CreateAttribute<FSoftObjectPath>(Attribute, FSoftObjectPath(), false, false);
+	for (const FSoftObjectPath& Value : {FSoftObjectPath(A), FSoftObjectPath(A), FSoftObjectPath(), FSoftObjectPath(TEXT("/Game/Nowhere.Nowhere:PersistentLevel.Missing")), FSoftObjectPath(A->GetRootComponent() ? static_cast<UObject*>(A->GetRootComponent()) : static_cast<UObject*>(A->FindComponentByClass<UFieldSystemComponent>()))})
+	{
+		PathAttribute->SetValue(Paths->Metadata->AddEntry(), Value);
+	}
+	UPCGParamData* Strings = NewObject<UPCGParamData>(); // the same attribute as a string
+	FPCGMetadataAttribute<FString>* StringAttribute = Strings->Metadata->CreateAttribute<FString>(Attribute, FString(), false, false);
+	StringAttribute->SetValue(Strings->Metadata->AddEntry(), FSoftObjectPath(B).ToString());
+
+	TArray<FPCGTaggedData> Inputs;
+	Inputs.AddDefaulted_GetRef().Data = Paths;
+	Inputs.AddDefaulted_GetRef().Data = Strings;
+
+	FFieldActorReadResult Read;
+	if (!TestTrue(TEXT("Soft object path and string inputs are read"), ReadFieldActors(Inputs, World, Attribute, Read)))
+	{
+		AddError(Read.Error.ToString());
+		return false;
+	}
+	for (const FText& Warning : Read.Warnings) { AddInfo(Warning.ToString()); }
+	TestEqual(TEXT("Two distinct actors, in pin order"), Read.Actors.Num(), 2);
+	TestTrue(TEXT("A then B"), Read.Actors.Num() == 2 && Read.Actors[0] == A && Read.Actors[1] == B);
+	TestEqual(TEXT("The repeated A is counted once"), Read.Repeats, 1);
+	TestEqual(TEXT("Empty, unresolved and non-actor entries each warn"), Read.Warnings.Num(), 3);
+	TestTrue(TEXT("The unresolved warning names input 0, entry 3 and the path"), Read.Warnings.Num() == 3 && Read.Warnings[1].ToString().Contains(TEXT("input 0, entry 3")) && Read.Warnings[1].ToString().Contains(TEXT("Missing")));
+	TestTrue(TEXT("The non-actor warning says so"), Read.Warnings.Num() == 3 && Read.Warnings[2].ToString().Contains(TEXT("not an actor")));
+
+	FFieldSnapshot Snapshot(EFieldPhysicsType::Field_LinearVelocity);
+	FCaptureReport Report;
+	for (const AActor* Actor : Read.Actors) { CaptureActor(Actor, FCaptureOptions(), Snapshot, Report); }
+	TestTrue(TEXT("Only the connected actors' fields are sampled: (100,50,0)"), Snapshot.Evaluate(FVector::ZeroVector).Sum.Equals(FVector(100, 50, 0), 1e-3));
+
+	{
+		FFieldActorReadResult Missing;
+		TestFalse(TEXT("A wrong attribute name fails"), ReadFieldActors(Inputs, World, TEXT("Nope"), Missing));
+		TestTrue(TEXT("The error names input 0 and the attribute"), Missing.Error.ToString().Contains(TEXT("input 0")) && Missing.Error.ToString().Contains(TEXT("'Nope'")));
+	}
+	{
+		UPCGParamData* Ints = NewObject<UPCGParamData>();
+		FPCGMetadataAttribute<int32>* IntAttribute = Ints->Metadata->CreateAttribute<int32>(Attribute, 0, false, false);
+		IntAttribute->SetValue(Ints->Metadata->AddEntry(), 3);
+		TArray<FPCGTaggedData> Bad;
+		Bad.AddDefaulted_GetRef().Data = Ints;
+		FFieldActorReadResult WrongType;
+		TestFalse(TEXT("An integer attribute fails"), ReadFieldActors(Bad, World, Attribute, WrongType));
+		TestTrue(TEXT("The error says which type is needed"), WrongType.Error.ToString().Contains(TEXT("soft object path or a string")));
+	}
+	(void)NotListed;
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPCGUtilsPhysicsFieldMasterFieldEvidenceTest, "PCGUtils.PCGExInterop.PhysicsField.MasterFieldEvidence", PCGUtilsPhysicsFieldTests::Flags)
 bool FPCGUtilsPhysicsFieldMasterFieldEvidenceTest::RunTest(const FString&)
 {
