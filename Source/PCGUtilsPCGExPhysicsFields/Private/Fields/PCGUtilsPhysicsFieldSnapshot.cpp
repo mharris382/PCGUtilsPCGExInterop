@@ -3,6 +3,8 @@
 #include "Fields/PCGUtilsPhysicsFieldSnapshot.h"
 
 #include "EngineUtils.h"
+#include "Engine/Engine.h"
+#include "Engine/LatentActionManager.h"
 #include "Engine/World.h"
 #include "Field/FieldSystemComponent.h"
 #include "Field/FieldSystemNodes.h"
@@ -23,6 +25,11 @@ namespace PCGUtilsPhysicsFields
 		case EPCGUtilsFieldVectorTarget::AngularTorque: return EFieldPhysicsType::Field_AngularTorque;
 		}
 		return EFieldPhysicsType::Field_None;
+	}
+
+	bool IsLinearVectorTarget(const EFieldPhysicsType Type)
+	{
+		return Type == EFieldPhysicsType::Field_LinearForce || Type == EFieldPhysicsType::Field_LinearVelocity;
 	}
 
 	namespace
@@ -140,7 +147,15 @@ namespace PCGUtilsPhysicsFields
 			OutReason = FString::Printf(TEXT("%s: the command has no root node."), *InLabel);
 			return false;
 		}
-		if (InCommand.PhysicsType != PhysicsType)
+		if (PhysicsType == EFieldPhysicsType::Field_None)
+		{
+			if (!IsLinearVectorTarget(InCommand.PhysicsType))
+			{
+				OutReason = FString::Printf(TEXT("%s: targets %s, not Linear Force or Linear Velocity."), *InLabel, *GetFieldPhysicsName(InCommand.PhysicsType).ToString());
+				return false;
+			}
+		}
+		else if (InCommand.PhysicsType != PhysicsType)
 		{
 			OutReason = FString::Printf(TEXT("%s: targets %s, not %s."), *InLabel,
 				*GetFieldPhysicsName(InCommand.PhysicsType).ToString(), *GetFieldPhysicsName(PhysicsType).ToString());
@@ -407,6 +422,195 @@ namespace PCGUtilsPhysicsFields
 		for (const AActor* Actor : Actors)
 		{
 			CaptureActor(Actor, Options, OutSnapshot, OutReport);
+		}
+	}
+	namespace
+	{
+		/** A private game world that field actors are copied into and played in. Destroyed with the scope. */
+		struct FScratchPlayWorld
+		{
+			UWorld* World = nullptr;
+
+			FScratchPlayWorld()
+			{
+				// A game world: UFieldSystemComponent only gets a physics state (and so only dispatches) in one.
+				World = UWorld::CreateWorld(EWorldType::Game, false, MakeUniqueObjectName(GetTransientPackage(), UWorld::StaticClass(), TEXT("PCGUtilsFieldCapture")));
+				if (!World)
+				{
+					return;
+				}
+				FWorldContext& Context = GEngine->CreateNewWorldContext(EWorldType::Game);
+				Context.SetCurrentWorld(World);
+				World->InitializeActorsForPlay(FURL());
+
+				// The world physics field is where every dispatched command lands. Unregistered, it only records.
+				if (!World->PhysicsField)
+				{
+					World->PhysicsField = NewObject<UPhysicsFieldComponent>(World);
+				}
+			}
+
+			~FScratchPlayWorld()
+			{
+				if (World)
+				{
+					GEngine->DestroyWorldContext(World);
+					World->DestroyWorld(false);
+				}
+			}
+
+			void ClearRecorded() const
+			{
+				for (int32 Buffer = 0; Buffer < static_cast<int32>(EFieldCommandBuffer::NumFieldBuffers); Buffer++)
+				{
+					World->PhysicsField->TransientCommands[Buffer].Reset();
+					World->PhysicsField->PersistentCommands[Buffer].Reset();
+					World->PhysicsField->ConstructionCommands[Buffer].Reset();
+				}
+			}
+		};
+
+		/** Adds the commands recorded since the last clear. Returns how many were new vector fields. */
+		int32 TakeRecorded(const FScratchPlayWorld& Scratch, const FString& Owner, const FPlayCaptureOptions& Options, const int32 ActorStart, FFieldSnapshot& OutSnapshot, FCaptureReport& OutReport, TSet<FString>& InOutNotes)
+		{
+			int32 Added = 0;
+			auto Take = [&](const TArray<FFieldSystemCommand>& Commands, const TCHAR* Kind)
+			{
+				for (const FFieldSystemCommand& Command : Commands)
+				{
+					if (!Command.RootNode.IsValid() || Command.RootNode->Type() != FFieldNodeBase::EField_FVector)
+					{
+						continue; // scalar and integer fields (strain, dynamic state, ...) are not directions
+					}
+					if (OutSnapshot.PhysicsType == EFieldPhysicsType::Field_None ? !IsLinearVectorTarget(Command.PhysicsType) : Command.PhysicsType != OutSnapshot.PhysicsType)
+					{
+						bool bAlreadyNoted = false;
+						InOutNotes.Add(GetFieldPhysicsName(Command.PhysicsType).ToString(), &bAlreadyNoted);
+						if (!bAlreadyNoted)
+						{
+							OutReport.SkippedOtherTarget++;
+						}
+						continue;
+					}
+
+					// A field sent again (every tick, or to both the Chaos and world buffers) counts once.
+					bool bDuplicate = false;
+					for (int32 Existing = ActorStart; Existing < OutSnapshot.Num() && !bDuplicate; Existing++)
+					{
+						const FFieldSystemCommand& Other = *OutSnapshot.GetCommand(Existing).Command;
+						bDuplicate = Other.PhysicsType == Command.PhysicsType && FieldsEqual(Other.RootNode, Command.RootNode);
+					}
+					if (bDuplicate)
+					{
+						continue;
+					}
+
+					FString Reason;
+					const FString Label = FString::Printf(TEXT("%s (%s %s)"), *Owner, Kind, *GetFieldPhysicsName(Command.PhysicsType).ToString());
+					if (OutSnapshot.AddCommand(Command, Label, ECommandOrigin::PlayCapture, Options.bAllowRandom, Reason))
+					{
+						OutReport.Captured++;
+						Added++;
+					}
+					else
+					{
+						bool bAlreadyNoted = false;
+						InOutNotes.Add(Reason, &bAlreadyNoted);
+						if (!bAlreadyNoted)
+						{
+							OutReport.Notes.Add(Reason);
+						}
+					}
+				}
+			};
+
+			const UPhysicsFieldComponent* Field = Scratch.World->PhysicsField;
+			for (const EFieldCommandBuffer Buffer : {EFieldCommandBuffer::CPUWriteBuffer, EFieldCommandBuffer::GPUFieldBuffer})
+			{
+				Take(Field->TransientCommands[static_cast<int32>(Buffer)], TEXT("transient"));
+				Take(Field->PersistentCommands[static_cast<int32>(Buffer)], TEXT("persistent"));
+			}
+			Take(Field->ConstructionCommands[static_cast<int32>(EFieldCommandBuffer::GPUDebugBuffer)], TEXT("construction"));
+			Scratch.ClearRecorded();
+			return Added;
+		}
+	}
+
+	void CaptureActorsAtPlay(const TConstArrayView<const AActor*> Actors, const FPlayCaptureOptions& Options, FFieldSnapshot& OutSnapshot, FCaptureReport& OutReport)
+	{
+		check(IsInGameThread());
+		if (Actors.IsEmpty())
+		{
+			return;
+		}
+
+		const FScratchPlayWorld Scratch;
+		if (!Scratch.World)
+		{
+			OutReport.Notes.Add(TEXT("Could not create the private world that field actors are played in."));
+			return;
+		}
+
+		for (const AActor* Source : Actors)
+		{
+			if (!IsValid(Source))
+			{
+				continue;
+			}
+			OutReport.Actors++;
+			const FString Owner = Source->GetActorNameOrLabel();
+			const FTransform Transform = Source->GetActorTransform();
+
+			FActorSpawnParameters Params;
+			Params.Template = const_cast<AActor*>(Source); // copies the instance's property values and component settings
+			Params.ObjectFlags |= RF_Transient;
+			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			Params.bDeferConstruction = true;
+			AActor* Copy = Scratch.World->SpawnActor(Source->GetClass(), &Transform, Params);
+			if (!Copy)
+			{
+				OutReport.Notes.Add(FString::Printf(TEXT("%s: could not be copied into the private play world."), *Owner));
+				continue;
+			}
+
+			Scratch.ClearRecorded();
+			const int32 ActorStart = OutSnapshot.Num();
+			TSet<FString> Notes;
+			Copy->FinishSpawning(Transform, /*bIsDefaultTransform=*/false);
+			Copy->SetActorTransform(Transform); // the template's own root transform must not offset the copy
+			OutReport.FieldSystemComponents += TInlineComponentArray<UFieldSystemComponent*>(Copy).Num();
+
+			Copy->DispatchBeginPlay();
+			int32 Added = TakeRecorded(Scratch, Owner, Options, ActorStart, OutSnapshot, OutReport, Notes);
+
+			// Tick the copy by hand (Event Tick and its latent actions such as Delay); the world itself is never ticked.
+			// Two frames always, then one-second steps until a field shows up or the time is spent.
+			float Played = 0.f;
+			for (int32 Step = 0; IsValid(Copy) && (Step < 2 || (Added == 0 && Played < Options.MaxPlaySeconds)); Step++)
+			{
+				const float DeltaSeconds = Step < 2 ? 1.f / 30.f : 1.f;
+				Played += DeltaSeconds;
+				Scratch.World->DeltaTimeSeconds = DeltaSeconds;
+				Scratch.World->GetLatentActionManager().BeginFrame();
+				if (Copy->CanEverTick() && Copy->IsActorTickEnabled())
+				{
+					Copy->Tick(DeltaSeconds);
+				}
+				else
+				{
+					Scratch.World->GetLatentActionManager().ProcessLatentActions(Copy, DeltaSeconds);
+				}
+				Added += TakeRecorded(Scratch, Owner, Options, ActorStart, OutSnapshot, OutReport, Notes);
+			}
+
+			if (OutSnapshot.Num() == ActorStart)
+			{
+				OutReport.Notes.Add(FString::Printf(TEXT("%s: sent no Linear Force or Linear Velocity vector field within %.1f s of play."), *Owner, Played));
+			}
+			if (IsValid(Copy))
+			{
+				Copy->Destroy();
+			}
 		}
 	}
 }

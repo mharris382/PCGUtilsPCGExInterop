@@ -36,8 +36,12 @@ namespace PCGUtilsPhysicsFields
 	/** Maps a tensor target to the engine's physics type, by name rather than by enum value. */
 	PCGUTILSPCGEXPHYSICSFIELDS_API EFieldPhysicsType ToPhysicsType(EPCGUtilsFieldVectorTarget Target);
 
+	/** The targets that push things along the field: Linear Force and Linear Velocity. */
+	PCGUTILSPCGEXPHYSICSFIELDS_API bool IsLinearVectorTarget(EFieldPhysicsType Type);
+
 	enum class ECommandOrigin : uint8
 	{
+		PlayCapture,         // dispatched by a copy of the actor run through BeginPlay in a scratch game world
 		BufferCommand,       // UFieldSystemComponent::BufferCommands (Add Construction Field)
 		ConstructionCommand, // UFieldSystemComponent::ConstructionCommands
 		FieldNodeRoot,       // adapter: a field node component graph with no command
@@ -80,7 +84,8 @@ namespace PCGUtilsPhysicsFields
 	class PCGUTILSPCGEXPHYSICSFIELDS_API FFieldSnapshot
 	{
 	public:
-		explicit FFieldSnapshot(EFieldPhysicsType InPhysicsType);
+		/** Field_None (the default) accepts every linear vector target (Linear Force and Linear Velocity). */
+		explicit FFieldSnapshot(EFieldPhysicsType InPhysicsType = EFieldPhysicsType::Field_None);
 		FFieldSnapshot(const FFieldSnapshot&) = delete;
 		FFieldSnapshot& operator=(const FFieldSnapshot&) = delete;
 
@@ -129,6 +134,22 @@ namespace PCGUtilsPhysicsFields
 
 		FString Summary() const;
 	};
+
+	struct FPlayCaptureOptions
+	{
+		/** How long (game seconds) a copy of an actor is played while it has dispatched no field yet. Covers delayed activation. */
+		float MaxPlaySeconds = 5.f;
+		bool bAllowRandom = false;
+	};
+
+	/**
+	 * Game thread. Finds out what each actor sends to Chaos at play, without playing the level: a copy of the actor
+	 * (same class, property values and transform) is spawned in a private game world, run through BeginPlay and
+	 * ticked, and every field command it dispatches (transient, persistent, construction) is recorded and added to
+	 * OutSnapshot. The source actors and their world are not touched; the private world is destroyed afterwards.
+	 * Works for any field system actor, whatever builds its fields (construction script, BeginPlay, Tick, Delay).
+	 */
+	PCGUTILSPCGEXPHYSICSFIELDS_API void CaptureActorsAtPlay(TConstArrayView<const AActor*> Actors, const FPlayCaptureOptions& Options, FFieldSnapshot& OutSnapshot, FCaptureReport& OutReport);
 
 	/** Game thread. Captures one actor's fields into OutSnapshot. */
 	PCGUTILSPCGEXPHYSICSFIELDS_API void CaptureActor(const AActor* Actor, const FCaptureOptions& Options, FFieldSnapshot& OutSnapshot, FCaptureReport& OutReport);

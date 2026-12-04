@@ -384,7 +384,7 @@ bool FPCGUtilsPhysicsFieldActorsPinTest::RunTest(const FString&)
 	const TArray<FPCGPinProperties> Pins = Settings->InputPinProperties();
 	if (!TestTrue(TEXT("The node has input pins"), Pins.Num() >= 2)) { return false; }
 	TestEqual(TEXT("Field Actors is the first input pin"), Pins[0].Label, FieldActorsPinLabel);
-	TestEqual(TEXT("Field Actors Pin is the default source"), Settings->FieldActorSource, EPCGUtilsFieldActorSource::InputPin);
+	TestTrue(TEXT("Field Actors is a required pin, so an unconnected node does not run"), Pins[0].PinStatus == EPCGPinStatus::Required);
 
 	FScopedWorld Scoped(EWorldType::Editor);
 	UWorld* World = Scoped.World;
@@ -545,6 +545,51 @@ bool FPCGUtilsPhysicsFieldMasterFieldEvidenceTest::RunTest(const FString&)
 			}
 		}
 	}
+
+	// Play capture: a copy of the actor is played in a private world and what it sends to Chaos is recorded.
+	auto SetBool = [Master](const TCHAR* Name, const bool bValue)
+	{
+		if (const FBoolProperty* Property = FindFProperty<FBoolProperty>(Master->GetClass(), Name))
+		{
+			Property->SetPropertyValue_InContainer(Master, bValue);
+			return true;
+		}
+		return false;
+	};
+	auto DumpPlay = [&](const TCHAR* Title)
+	{
+		FFieldSnapshot Snapshot;
+		FCaptureReport Report;
+		const AActor* Source = Master;
+		CaptureActorsAtPlay(MakeArrayView(&Source, 1), FPlayCaptureOptions{5.f, true}, Snapshot, Report);
+		Lines.Add(FString::Printf(TEXT("== Play capture (%s): %s"), Title, *Report.Summary()));
+		for (int32 i = 0; i < Snapshot.Num(); i++)
+		{
+			const FCapturedCommand& C = Snapshot.GetCommand(i);
+			Lines.Add(FString::Printf(TEXT("   command %s nodes=%d time=%d random=%d unknown=%d"), *C.SourceLabel, C.Traits.NumNodes, C.Traits.bUsesTime, C.Traits.bRandom, C.Traits.bUnknownNode));
+		}
+		FFieldSample AtActor;
+		for (const FVector& Offset : {FVector::ZeroVector, FVector(30, 0, 0), FVector(0, 30, 10), FVector(50000, 0, 0)})
+		{
+			const FFieldSample S = Snapshot.Evaluate(FVector(0, 0, 100) + Offset);
+			Lines.Add(FString::Printf(TEXT("   at actor+%s: %d contribution(s), %s"), *Offset.ToString(), S.Contributions, *S.Sum.ToString()));
+			if (Offset.X == 30) { AtActor = S; }
+		}
+		for (int32 i = Lines.Num() - 6; i < Lines.Num(); i++) { if (i >= 0) { AddInfo(Lines[i]); } }
+		return TPair<int32, FFieldSample>(Snapshot.Num(), AtActor);
+	};
+	DumpPlay(TEXT("defaults"));
+	TestTrue(TEXT("FS_MasterField has UseDirectionalVector"), SetBool(TEXT("UseDirectionalVector"), true));
+	SetBool(TEXT("UseRadialVector"), false);
+	SetBool(TEXT("UseNoise"), false);
+	const TPair<int32, FFieldSample> Directional = DumpPlay(TEXT("directional"));
+	TestTrue(TEXT("A played copy of a directional FS_MasterField sends a vector field"), Directional.Key > 0);
+	TestTrue(TEXT("The field has a value next to the actor"), Directional.Value.Contributions > 0 && !Directional.Value.Sum.IsNearlyZero());
+	SetBool(TEXT("UseDirectionalVector"), false);
+	SetBool(TEXT("UseRadialVector"), true);
+	const TPair<int32, FFieldSample> Radial = DumpPlay(TEXT("radial"));
+	TestTrue(TEXT("A played copy of a radial FS_MasterField sends a vector field"), Radial.Key > 0);
+	TestEqual(TEXT("Playing copies leaves the source actor's world alone"), Master->HasActorBegunPlay(), false);
 
 	const FString Path = FPaths::ProjectSavedDir() / TEXT("PhysicsFieldEvidence/FS_MasterField.txt");
 	FFileHelper::SaveStringArrayToFile(Lines, *Path);

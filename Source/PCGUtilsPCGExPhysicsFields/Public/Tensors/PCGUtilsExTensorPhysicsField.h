@@ -11,16 +11,6 @@
 
 #include "PCGUtilsExTensorPhysicsField.generated.h"
 
-/** Where the Physics Field tensor gets its field source actors from. */
-UENUM(BlueprintType)
-enum class EPCGUtilsFieldActorSource : uint8
-{
-	/** Actor references arriving on the Field Actors input pin (for example from Get Actor Property or a graph parameter). */
-	InputPin UMETA(DisplayName="Field Actors Pin"),
-	/** Every actor in the world carrying Field Actor Tag. The Field Actors pin is ignored. */
-	ActorTag UMETA(DisplayName="Actor Tag")
-};
-
 namespace PCGUtilsExTensorPhysicsField
 {
 	/** Label of the input pin carrying references to the field source actors. */
@@ -38,33 +28,9 @@ struct PCGUTILSPCGEXPHYSICSFIELDS_API FPCGUtilsExTensorPhysicsFieldConfig : publ
 	{
 	}
 
-	/** Where the field source actors come from: the Field Actors pin, or an actor tag. */
+	/** Attribute on the Field Actors pin data holding the actor references (soft object path or string). Required. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings)
-	EPCGUtilsFieldActorSource FieldActorSource = EPCGUtilsFieldActorSource::InputPin;
-
-	/** Attribute on the Field Actors pin data holding the actor references (soft object path or string). Required when Field Actor Source is Field Actors Pin. */
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings, meta=(EditCondition="FieldActorSource==EPCGUtilsFieldActorSource::InputPin", EditConditionHides))
 	FName FieldActorReferenceAttribute = FName(TEXT("ActorReference"));
-
-	/** Actors carrying this actor tag are the field sources, when Field Actor Source is Actor Tag. */
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings, meta=(EditCondition="FieldActorSource==EPCGUtilsFieldActorSource::ActorTag", EditConditionHides))
-	FName FieldActorTag = FName(TEXT("PCGPhysicsField"));
-
-	/** Which vector physics target to sample. Commands for other targets are ignored. */
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings)
-	EPCGUtilsFieldVectorTarget FieldTarget = EPCGUtilsFieldVectorTarget::LinearVelocity;
-
-	/** Sample the construction fields registered on Field System components (Add Construction Field in a construction script). */
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings)
-	bool bConstructionFields = true;
-
-	/** Adapter: also sample field node component graphs that have no registered command, as the selected target. */
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings)
-	EPCGUtilsFieldNodeRootMode FieldNodeRoots = EPCGUtilsFieldNodeRootMode::Off;
-
-	/** Component tag marking a field node component as a graph root, when Field Node Roots is Tagged Components. */
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings, meta=(EditCondition="FieldNodeRoots==EPCGUtilsFieldNodeRootMode::TaggedComponents", EditConditionHides))
-	FName FieldRootComponentTag = FName(TEXT("PCGFieldRoot"));
 
 	/** Multiplies the summed field vector (raw field units, e.g. cm/s for velocity) into tensor direction-and-size. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings)
@@ -86,9 +52,13 @@ struct PCGUTILSPCGEXPHYSICSFIELDS_API FPCGUtilsExTensorPhysicsFieldConfig : publ
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings, AdvancedDisplay)
 	float EvaluationTime = 0.f;
 
-	/** Sample graphs containing a Random Vector node. Their values change on every probe and every run. */
+	/** Sample fields containing a Random Vector node (e.g. a Master Field with noise). Their values change on every probe and every run. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings, AdvancedDisplay)
-	bool bAllowRandomFields = false;
+	bool bAllowRandomFields = true;
+
+	/** How long (game seconds) the hidden copy of a field actor is played while it has sent no field yet. Raise it for fields activated after a longer delay. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings, AdvancedDisplay, meta=(ClampMin="0"))
+	float MaxPlaySeconds = 5.f;
 };
 
 namespace PCGUtilsExTensorPhysicsField
@@ -141,10 +111,12 @@ public:
 };
 
 /**
- * Tensor : Physics Field. Samples Chaos physics fields (Field System actors in the level) as a PCGEx tensor.
- * Fields are captured as native field graphs when the node runs and evaluated analytically per probe; nothing is
- * simulated or dispatched to a solver. Overlapping fields add up. Probes no field reaches give no sample, so
- * extrusion stops there.
+ * Tensor : Physics Field. Samples the Chaos physics fields of field system actors as a PCGEx tensor.
+ * The node takes actor references on its Field Actors pin and asks each actor what it sends to Chaos: a hidden copy
+ * of the actor is played in a private world (BeginPlay, Tick, Delay) and the Linear Force and Linear Velocity vector
+ * fields it dispatches are recorded. The actor's own settings decide the field; the node has none for it. The
+ * recorded fields are then evaluated analytically per probe; the level is never played or simulated. Overlapping
+ * fields add up. Probes no field reaches give no sample, so extrusion stops there.
  */
 UCLASS(BlueprintType, ClassGroup=(Procedural), Category="PCGEx|Tensors|Params",
 	meta=(Keywords="tensor chaos physics field system master field velocity force flow vector"))
@@ -155,44 +127,20 @@ class PCGUTILSPCGEXPHYSICSFIELDS_API UPCGUtilsExCreateTensorPhysicsFieldSettings
 public:
 #if WITH_EDITOR
 	PCGEX_NODE_INFOS(TensorPhysicsField, "Tensor : Physics Field",
-		"Samples Chaos physics fields (construction fields, or field node graphs) from the actors on the Field Actors pin, or from tagged actors, as a tensor. Re-captures the fields every time the node runs.")
+		"Samples the Chaos physics fields of the field system actors on the Field Actors pin as a tensor: whatever Linear Force and Linear Velocity vector fields each actor sends to Chaos at play. Re-captures the fields every time the node runs.")
 #endif
 
 	/** Base weight of this tensor when a sampler blends several tensors. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings, meta=(PCG_Overridable))
 	double TensorWeight = 1;
 
-	/** Where the field source actors come from. Field Actors Pin: the actor references connected to the Field Actors pin. Actor Tag: every actor in the world with Field Actor Tag. */
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings, meta=(PCG_NotOverridable))
-	EPCGUtilsFieldActorSource FieldActorSource = EPCGUtilsFieldActorSource::InputPin;
-
 	/**
 	 * Attribute read from every data on the Field Actors pin: one actor reference per entry (point or attribute set row).
-	 * Type: soft object path or string holding an actor path. Required when Field Actor Source is Field Actors Pin.
+	 * Type: soft object path or string holding an actor path. Required.
 	 * "ActorReference" matches what Get Actor Data (Get Actor References mode) writes; for Get Actor Property use the property's name.
 	 */
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings, meta=(PCG_Overridable, EditCondition="FieldActorSource==EPCGUtilsFieldActorSource::InputPin", EditConditionHides))
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings, meta=(PCG_Overridable))
 	FName FieldActorReferenceAttribute = FName(TEXT("ActorReference"));
-
-	/** Actors carrying this actor tag are the field sources, when Field Actor Source is Actor Tag. */
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings, meta=(PCG_Overridable, EditCondition="FieldActorSource==EPCGUtilsFieldActorSource::ActorTag", EditConditionHides))
-	FName FieldActorTag = FName(TEXT("PCGPhysicsField"));
-
-	/** Which vector physics target to sample. Commands for other targets are ignored. */
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings, meta=(PCG_Overridable))
-	EPCGUtilsFieldVectorTarget FieldTarget = EPCGUtilsFieldVectorTarget::LinearVelocity;
-
-	/** Sample the construction fields registered on Field System components (Add Construction Field in a construction script). */
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings, meta=(PCG_Overridable))
-	bool bConstructionFields = true;
-
-	/** Adapter: also sample field node component graphs that have no registered command, as the selected target. */
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings, meta=(PCG_Overridable))
-	EPCGUtilsFieldNodeRootMode FieldNodeRoots = EPCGUtilsFieldNodeRootMode::Off;
-
-	/** Component tag marking a field node component as a graph root, when Field Node Roots is Tagged Components. */
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings, meta=(PCG_Overridable, EditCondition="FieldNodeRoots==EPCGUtilsFieldNodeRootMode::TaggedComponents", EditConditionHides))
-	FName FieldRootComponentTag = FName(TEXT("PCGFieldRoot"));
 
 	/** Multiplies the summed field vector (raw field units, e.g. cm/s for velocity) into tensor direction-and-size. Extrude Tensors normalizes steps by default, so this matters when blending with other tensors or with normalization off. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings, meta=(PCG_Overridable))
@@ -213,9 +161,13 @@ public:
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings, AdvancedDisplay, meta=(PCG_Overridable))
 	float EvaluationTime = 0.f;
 
-	/** Sample graphs containing a Random Vector node (not repeatable). */
+	/** Sample fields containing a Random Vector node (e.g. a Master Field with noise). Their values change on every probe and every run. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings, AdvancedDisplay, meta=(PCG_NotOverridable))
-	bool bAllowRandomFields = false;
+	bool bAllowRandomFields = true;
+
+	/** How long (game seconds) the hidden copy of a field actor is played while it has sent no field yet. Raise it for fields activated after a longer delay. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings, AdvancedDisplay, meta=(PCG_Overridable, ClampMin="0"))
+	float MaxPlaySeconds = 5.f;
 
 	/** Tensor mutations settings. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category=Settings, meta=(PCG_Overridable, DisplayName="Sampling Mutations"))

@@ -168,19 +168,14 @@ FPCGUtilsExTensorPhysicsFieldConfig UPCGUtilsExCreateTensorPhysicsFieldSettings:
 {
 	FPCGUtilsExTensorPhysicsFieldConfig Config;
 	Config.TensorWeight = TensorWeight;
-	Config.FieldActorSource = FieldActorSource;
 	Config.FieldActorReferenceAttribute = FieldActorReferenceAttribute;
-	Config.FieldActorTag = FieldActorTag;
-	Config.FieldTarget = FieldTarget;
-	Config.bConstructionFields = bConstructionFields;
-	Config.FieldNodeRoots = FieldNodeRoots;
-	Config.FieldRootComponentTag = FieldRootComponentTag;
 	Config.MagnitudeScale = MagnitudeScale;
 	Config.bNormalize = bNormalize;
 	Config.NormalizedLength = NormalizedLength;
 	Config.MinContribution = MinContribution;
 	Config.EvaluationTime = EvaluationTime;
 	Config.bAllowRandomFields = bAllowRandomFields;
+	Config.MaxPlaySeconds = MaxPlaySeconds;
 	Config.Mutations = Mutations;
 	Config.PotencyValue.Input = EPCGExInputValueType::Constant;
 	Config.WeightValue.Input = EPCGExInputValueType::Constant;
@@ -192,8 +187,8 @@ TArray<FPCGPinProperties> UPCGUtilsExCreateTensorPhysicsFieldSettings::InputPinP
 	// Field Actors first: it is the data this tensor is made from. The base's Source Tensor Config pin follows.
 	TArray<FPCGPinProperties> PinProperties;
 	PCGEX_PIN_ANY(PCGUtilsExTensorPhysicsField::FieldActorsPinLabel,
-		"The field source actors: points or attribute sets with one actor reference per entry, in the Field Actor Reference Attribute. Used when Field Actor Source is Field Actors Pin.",
-		Normal)
+		"The field source actors: points or attribute sets with one actor reference per entry, in the Field Actor Reference Attribute. The only source of field actors; the node does not search the world.",
+		Required)
 	PinProperties.Append(Super::InputPinProperties());
 	return PinProperties;
 }
@@ -212,93 +207,57 @@ UPCGExFactoryData* UPCGUtilsExCreateTensorPhysicsFieldSettings::CreateFactory(FP
 	Super::CreateFactory(InContext, NewFactory); // Parent Tensor pin may override settings before capture
 
 	FPCGUtilsExTensorPhysicsFieldConfig& Config = NewFactory->Config;
-	const bool bFromPin = Config.FieldActorSource == EPCGUtilsFieldActorSource::InputPin;
-	if (bFromPin && Config.FieldActorReferenceAttribute.IsNone())
+	if (Config.FieldActorReferenceAttribute.IsNone())
 	{
 		PCGE_LOG_C(Error, GraphAndLog, InContext, LOCTEXT("NoReferenceAttribute", "Field Actor Reference Attribute is None. Set the attribute on the Field Actors data that holds the actor references."));
-		return nullptr;
-	}
-	if (bFromPin && InContext->InputData.GetInputsByPin(PCGUtilsExTensorPhysicsField::FieldActorsPinLabel).IsEmpty())
-	{
-		PCGE_LOG_C(Error, GraphAndLog, InContext, LOCTEXT("NothingOnPin", "Field Actor Source is Field Actors Pin, but no data arrived on the Field Actors pin. Connect actor references, or set Field Actor Source to Actor Tag."));
-		return nullptr;
-	}
-	if (!bFromPin && Config.FieldActorTag.IsNone())
-	{
-		PCGE_LOG_C(Error, GraphAndLog, InContext, LOCTEXT("NoTag", "Field Actor Source is Actor Tag, but Field Actor Tag is None. Set the actor tag that marks the field source actors."));
-		return nullptr;
-	}
-	if (Config.FieldNodeRoots == EPCGUtilsFieldNodeRootMode::TaggedComponents && Config.FieldRootComponentTag.IsNone())
-	{
-		PCGE_LOG_C(Error, GraphAndLog, InContext, LOCTEXT("NoRootTag", "Field Node Roots is Tagged Components but Field Root Component Tag is None."));
 		return nullptr;
 	}
 
 	const UWorld* World = InContext->ExecutionSource.IsValid() ? InContext->ExecutionSource->GetExecutionState().GetWorld() : nullptr;
 	if (!World)
 	{
-		PCGE_LOG_C(Error, GraphAndLog, InContext, LOCTEXT("NoWorld", "Tensor : Physics Field has no world to find field actors in."));
+		PCGE_LOG_C(Error, GraphAndLog, InContext, LOCTEXT("NoWorld", "Tensor : Physics Field has no world to resolve the Field Actors references in."));
 		return nullptr;
 	}
 
-	const TSharedPtr<PCGUtilsPhysicsFields::FFieldSnapshot> Snapshot = MakeShared<PCGUtilsPhysicsFields::FFieldSnapshot>(PCGUtilsPhysicsFields::ToPhysicsType(Config.FieldTarget));
+	// The fields come only from the actors handed in on the pin. With none, the tensor is valid and gives no samples.
+	PCGUtilsExTensorPhysicsField::FFieldActorReadResult Read;
+	const bool bRead = PCGUtilsExTensorPhysicsField::ReadFieldActors(
+		InContext->InputData.GetInputsByPin(PCGUtilsExTensorPhysicsField::FieldActorsPinLabel), World, Config.FieldActorReferenceAttribute, Read);
+	if (!bRead)
+	{
+		PCGE_LOG_C(Error, GraphAndLog, InContext, Read.Error);
+		return nullptr;
+	}
+	constexpr int32 MaxWarnings = 10; // Per-entry warnings past this are only counted.
+	for (int32 Index = 0; Index < FMath::Min(Read.Warnings.Num(), MaxWarnings); ++Index)
+	{
+		PCGE_LOG_C(Warning, GraphAndLog, InContext, Read.Warnings[Index]);
+	}
+	if (Read.Warnings.Num() > MaxWarnings)
+	{
+		PCGE_LOG_C(Warning, GraphAndLog, InContext, FText::Format(LOCTEXT("MoreWarnings", "{0} more Field Actors entries were skipped (warnings not shown)."), FText::AsNumber(Read.Warnings.Num() - MaxWarnings)));
+	}
+
+	// Each actor decides its own field: all of its Linear Force and Linear Velocity vector fields are sampled.
+	const TSharedPtr<PCGUtilsPhysicsFields::FFieldSnapshot> Snapshot = MakeShared<PCGUtilsPhysicsFields::FFieldSnapshot>();
 	Snapshot->EvaluationTime = Config.EvaluationTime;
 	Snapshot->MinContribution = Config.MinContribution;
 
-	PCGUtilsPhysicsFields::FCaptureOptions Options;
-	Options.ActorTag = Config.FieldActorTag;
-	Options.bConstructionFields = Config.bConstructionFields;
-	Options.RootMode = Config.FieldNodeRoots;
-	Options.RootComponentTag = Config.FieldRootComponentTag;
+	PCGUtilsPhysicsFields::FPlayCaptureOptions Options;
+	Options.MaxPlaySeconds = Config.MaxPlaySeconds;
 	Options.bAllowRandom = Config.bAllowRandomFields;
 
 	PCGUtilsPhysicsFields::FCaptureReport Report;
-	if (bFromPin)
+	PCGUtilsPhysicsFields::CaptureActorsAtPlay(Read.Actors, Options, *Snapshot, Report);
+
+	// One diagnostic per generation, never per probe. A warning only when actors were handed in and gave nothing.
+	if (Report.Actors > 0 && Snapshot->Num() == 0)
 	{
-		PCGUtilsExTensorPhysicsField::FFieldActorReadResult Read;
-		const bool bRead = PCGUtilsExTensorPhysicsField::ReadFieldActors(
-			InContext->InputData.GetInputsByPin(PCGUtilsExTensorPhysicsField::FieldActorsPinLabel), World, Config.FieldActorReferenceAttribute, Read);
-		if (!bRead)
-		{
-			PCGE_LOG_C(Error, GraphAndLog, InContext, Read.Error);
-			return nullptr;
-		}
-		constexpr int32 MaxWarnings = 10; // Per-entry warnings past this are only counted.
-		for (int32 Index = 0; Index < FMath::Min(Read.Warnings.Num(), MaxWarnings); ++Index)
-		{
-			PCGE_LOG_C(Warning, GraphAndLog, InContext, Read.Warnings[Index]);
-		}
-		if (Read.Warnings.Num() > MaxWarnings)
-		{
-			PCGE_LOG_C(Warning, GraphAndLog, InContext, FText::Format(LOCTEXT("MoreWarnings", "{0} more Field Actors entries were skipped (warnings not shown)."), FText::AsNumber(Read.Warnings.Num() - MaxWarnings)));
-		}
-		if (Read.Repeats > 0)
-		{
-			Report.Notes.Add(FString::Printf(TEXT("%d repeated Field Actors references were captured once."), Read.Repeats));
-		}
-		for (const AActor* Actor : Read.Actors)
-		{
-			PCGUtilsPhysicsFields::CaptureActor(Actor, Options, *Snapshot, Report);
-		}
+		PCGE_LOG_C(Warning, GraphAndLog, InContext, FText::Format(LOCTEXT("NoCommands", "None of the {0} field actor(s) sent a Linear Force or Linear Velocity vector field. The tensor gives no samples. {1}"),
+			FText::AsNumber(Report.Actors), FText::FromString(Report.Summary())));
 	}
 	else
-	{
-		PCGUtilsPhysicsFields::CaptureWorld(World, Options, *Snapshot, Report);
-	}
-
-	// One diagnostic per generation, never per probe.
-	if (Report.Actors == 0)
-	{
-		const FText Message = bFromPin
-			? LOCTEXT("NoPinActors", "None of the references on the Field Actors pin resolved to an actor in this world. The tensor gives no samples.")
-			: FText::Format(LOCTEXT("NoActors", "No actor in the world has the tag '{0}'. The tensor gives no samples."), FText::FromName(Config.FieldActorTag));
-		PCGE_LOG_C(Warning, GraphAndLog, InContext, Message);
-	}
-	else if (Snapshot->Num() == 0)
-	{
-		PCGE_LOG_C(Warning, GraphAndLog, InContext, FText::Format(LOCTEXT("NoCommands", "No vector field for the selected target was captured. {0}"), FText::FromString(Report.Summary())));
-	}
-	else if (!Report.Notes.IsEmpty())
 	{
 		PCGE_LOG_C(Log, LogOnly, InContext, FText::FromString(Report.Summary()));
 	}
