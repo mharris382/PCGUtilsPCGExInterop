@@ -3,7 +3,7 @@
     "Version": 1,
     "VersionName": "1.0",
     "FriendlyName": "PCGUtils PCGEx Interop",
-    "Description": "Optional interoperability between PCGUtils and PCGExtendedToolkit.",
+    "Description": "The bridge between PCGUtils and PCGExtendedToolkit: conversions that let PCGEx filters and noises plug into PCGUtils Selector and Painter pins, and features that need both libraries.",
     "Category": "PCG",
     "CreatedBy": "Max Harris",
     "CreatedByURL": "",
@@ -19,21 +19,6 @@
         {
             "Name": "PCGUtilsPCGExInterop",
             "Type": "Runtime",
-            "LoadingPhase": "PostDefault"
-        },
-        {
-            "Name": "PCGUtilsPCGExDynMeshInterop",
-            "Type": "Runtime",
-            "LoadingPhase": "PostDefault"
-        },
-        {
-            "Name": "PCGUtilsPCGExPhysicsFields",
-            "Type": "Runtime",
-            "LoadingPhase": "PostDefault"
-        },
-        {
-            "Name": "PCGUtilsPCGExInteropEditor",
-            "Type": "Editor",
             "LoadingPhase": "PostDefault"
         }
     ],

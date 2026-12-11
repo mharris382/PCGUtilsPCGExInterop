@@ -1,57 +1,73 @@
 # PCGUtils PCGEx Interop
 
-PCGUtilsPCGExInterop provides optional interoperability between PCGUtils and PCGExtendedToolkit (PCGEx).
-
-It depends on both plugins. PCGUtils itself remains independent of PCGExtendedToolkit, and this repository is not part of the standalone PCGUtils Fab distribution.
+The bridge between PCGUtils and PCGExtendedToolkit (PCGEx). It depends on both plugins. PCGUtils itself stays
+independent of PCGEx, and this repository is not part of the standalone PCGUtils Fab distribution.
 
 Target engine: Unreal Engine 5.8.
 
-## Collection Category Handle
+## What belongs here
 
-`FPCGUtilsCollectionCategoryHandle` (`Collections/PCGUtilsCollectionCategoryHandle.h`) references one category of a PCGEx asset collection, the way `FDataTableRowHandle` references one row of a data table. It holds a soft `Collection` and a `Category` name.
+Only what needs both libraries:
 
-In the Details panel, assigning a collection turns `Category` into a dropdown of the categories that collection's entries use, with None at the top to clear it. A category no entry uses is shown in red, with a tooltip naming the collection. The dropdown re-reads the collection each time it opens, so recategorizing entries in the collection editor shows up without reopening the panel.
+- **Conversions**, so one plugin's data plugs into the other's pins. Each is a compact node that the PCG editor
+  inserts when a wire is dropped: a PCGEx filter onto a PCGUtils selector pin inserts `SelectorEx | By Filters`; a
+  PCGEx noise onto a PCGUtils Painter pin inserts `PainterEx | Noise`. The conversions are registered with the
+  PCGUtils conversion registry (`Conversions/PCGUtilsConversionRegistry.h`) when the module starts.
+- **Features built from both**, such as `Tensor : Voxel Air Flow` (PCGUtils voxel sets solved into a PCGEx tensor).
 
-From C++, `IsValid()` checks that the collection loads and an entry uses the category, `LoadCollection()` loads it, and `GetCategoryNames(Collection)` returns the sorted category list the dropdown shows.
+A node that needs only one of the two belongs in that plugin, or in the project that uses it. The palette test
+(`PCGUtils.Palette.PCGExInterop`) fails on any node outside the three families here.
 
-## SelectEx | By Filters
+One runtime module, `PCGUtilsPCGExInterop`.
 
-A DynMesh Selector that selects the vertices passing a stack of PCGEx point or data filters. It replaces
-`DynMesh To Points -> Uber Filter -> Select From Vertex IDs` with one node, and works anywhere a Selector does
-(Build DynMesh Selection, any process node's Selector pin, Selection to Painter, ...).
+## Changed 2026-12-10: the plugin became a bridge only
 
-Each evaluation turns the mesh's vertices into one point each and runs the filters on them, ANDed in PCGEx order
-exactly as Uber Filter runs them:
+- `PCGUtilsPCGExDynMeshInterop` was folded into `PCGUtilsPCGExInterop`. A package redirect
+  (`Config/DefaultPCGUtilsPCGExInterop.ini`) keeps saved graphs loading. The editor module went too.
+- `DynMeshEx | Merge` moved to the MonkeyGolf project (CourseGen), which uses it, with a class redirect there.
+- Removed, unused anywhere in the project (all still in git history before this change): Collection Category
+  Handle, `SelectEx | By Filters` (`SelectorEx | By Filters` covers it, except reading DynMesh vertex colors,
+  normals and @Data), `DynMeshEx | Realize Builders`, `PCGEx | Filter : Mesh Occlusion`.
+- `PainterEx | Noise` is back, rebuilt against the current PCGEx Noise3D API, compact and inserted automatically.
+- `SelectorEx | By Filters` is drawn compact.
 
-- **$Position** is the vertex position, converted to world space by the mesh's PCG target actor by default
-  (**Positions To World**), so spatial filters such as Inside Path compare against world-space paths.
-- **$Color** is the vertex color (white when the mesh has no color overlay).
-- **$Rotation** points its Up (Z) axis along the vertex normal (**Rotation From Normal**), so dot and angle filters
-  can use `$Rotation.Up`.
-- **$Seed** comes from the position, as PCG seeds new points. Every other point property keeps its default.
-- The mesh's **@Data** domain is carried over. A filter reads mesh attributes with an explicit `@Data.` selector,
-  and data (collection) filters judge the mesh as a whole. There are no point-domain attributes.
+## PainterEx | Noise
 
-**Invert Selection** selects the vertices that fail. The result is a vertex selection; edge and triangle consumers
-get it through the standard domain conversion. Cluster (vtx/edge) filters are refused with an error, since a mesh's
-vertices are plain points.
+PCGEx noise as a PCGUtils Painter: Uber Noise, sampled per DynMesh vertex instead of per point. Drawn compact with
+the conversion arrow.
 
-PCGEx filters initialize against a PCGEx context, while a Selector runs inside whichever node consumes it. Each
-evaluation therefore runs the filters in a short-lived PCGEx context that borrows the consumer's execution source
-and node, so target-actor lookups resolve and filter errors land on the consuming node.
+**Automatic insertion.** Drag a wire from any PCGEx Noise3D node (Perlin, Simplex, Worley, FBM, ...) onto a Painter
+pin (Paint Vertex Color, Painter | Blend, Paint Points, ...) or a DynMesh vertex value pin (Displace with Source
+Painter, the Vertex Scale Painter pin) and this node is inserted between them. PCGUtils opts both pin types into
+its conversion registry; this module registers Noise3D -> PainterEx | Noise for both.
 
-Palette family: `SelectEx | `, the PCGEx twin of PCGUtils' `Select | `.
+Input pin `Noises` (required, several): PCGEx Noise3D definitions. They are stacked exactly as Uber Noise stacks
+them: each definition once, in Priority order (stable, so equal priorities keep their pin order), each with its own
+weight and blend mode. Output pin `Painter`.
 
-Status (2026-12-01): the node's test configured Numeric Compare through the fields PCGEx deprecated in its shorthand
-migration (`OperandBConstant`, `CompareAgainst`, `OperandB`). Those still exist under their old names, so the test
-silently compared against 0 and could never have passed; the node itself was never verified working. The test now
-writes `Config.OperandBValue` (`Input`, `Constant`, `Attribute`) and requires each field to exist. The node's filter
-running moved to the shared `PCGUtilsExFilterRunner`, unchanged in behaviour; existing graphs keep working.
+Settings:
+- **Value Type**: Scalar paints the noise's value, which the consumer broadcasts to its write channels. Color paints
+  the noise's Vector4 as RGBA.
+- **Color Channels** (Color only): the channels the color defines; the consumer leaves the others as they were.
+- **Space**: World (default) samples at each vertex's world position, matching Uber Noise on DynMesh To Points
+  output, so moving the target moves it through the noise. DynMesh Local keeps the pattern stuck to the mesh.
+- **Priority** (advanced): where several Painters share a pin, the higher one is evaluated first.
+
+Every vertex is sampled once, in one batch, before evaluation; a sample that is not a mesh vertex is sampled on the
+spot.
+
+Errors, each naming what failed: an input on Noises that is not a Noise3D definition (with its index and class);
+no input on Noises; Value Type Color with no channel enabled; no definition producing a noise operation.
+
+Saved graphs from before the 2026-11-30 removal load into this node: the class and property names are unchanged,
+and PCGUtils redirects the old Space enum (`EPCGUtilsDynMeshPainterCoordinateSpace`) to `EPCGUtilsDynMeshSpace`.
+
+Tests: `PCGUtils.PCGExInterop.PainterExNoise.Samples`, `.Node`, `.AutoInsert`.
 
 ## SelectorEx | By Filters
 
 PCGEx filters as a Selector, the PCGUtils pin type that belongs to no one domain (`Docs/PCGUtilsSelectors.md` in
-PCGUtils). One node, in the palette once. Its output goes to a Voxel, DynMesh or GC selector pin through
+PCGUtils). One node, in the palette once, drawn compact with the conversion arrow (since 2026-12-10). Its output goes to a Voxel, DynMesh or GC selector pin through
 `Selector | To Voxel`, `To DynMesh` or `To GC`, which the editor inserts when the wire is dropped; that node holds
 the domain's conversion settings (cell, edge, triangle or piece points; the Match rule). The node itself has Invert.
 
@@ -67,8 +83,7 @@ Changed 2026-12-03: the node used to have a Domain setting and three palette ent
 
 What the filters see, per element: the points the To node's Conversion makes, with **$Position** in world space,
 the point's **bounds** and a **$Seed** from the position. Rotation is identity and there are no attributes, so
-filters reading attributes or `$Rotation` find nothing. For DynMesh vertex colors, normals or the mesh's @Data, use
-`SelectEx | By Filters`.
+filters reading attributes or `$Rotation` find nothing.
 
 Errors, each naming the input index: an input that is not a PCGEx filter; a cluster (vtx/edge) filter (they need a
 cluster, and are also not offered automatic insertion); no filter connected; no filter initializing against the
@@ -79,32 +94,11 @@ point. Prefer it on filled-cell work or small grids.
 
 Tests: `PCGUtils.PCGExInterop.SelectorExByFilters.Conversions`, `.AutoInsert`, `.Selects`, `.Node`.
 
-**Not yet compiled.** Written 2026-12-01 against the checked-out PCGEx headers while this plugin could not be built
-in the scratch host (it has no PCGEx). The PCGUtils side (registry, type-info hooks) is compiled and tested.
-
 ## Shared filter runner
 
 `PCGUtilsExFilterRunner` (`Filters/PCGUtilsExFilterRunner.h`) runs PCGEx point filters outside a PCGEx node: it
 gathers and validates a filter pin (`GatherPointFilters`) and tests a point set (`TestPoints`) in a short-lived PCGEx
-context that borrows the consumer's execution source and node. Both By Filters nodes use it.
-
-## Filter : Mesh Occlusion
-
-A PCGEx point filter that passes points whose ray hits the DynMeshes on its **Occluders** pin (**Result** =
-Occluded), or points whose ray is clear (Unoccluded). It is the point twin of PCGUtils' Select | By Mesh Occlusion
-and uses the same ray tests (`PCGUtilsDynMeshOcclusion::FOccluderSet`). Use it in any PCGEx node that takes
-filters, such as Uber Filter.
-
-- **Direction**: a constant (default up) or a per-point vector attribute (`$Rotation.Up` by default). **Flip**
-  reverses it. **Direction In Point Space** turns it by each point's rotation.
-- **Max Distance**: a constant or a per-point attribute, in world units. 0 means unlimited; negative values are read
-  as their magnitude.
-- **Origin Offset** starts each ray a little along its direction, so a point lying on an occluder does not hit it.
-- **Occluders Are Actor Local** (advanced, on by default) places each occluder by its own target actor.
-
-A point with a zero direction fails. With no occluder triangles the filter follows its **Missing Data** policy. The
-node is not cached, because its spatial indexes are built from that run's meshes. Listed as
-`PCGEx | Filter : Mesh Occlusion` among the PCGEx filters.
+context that borrows the consumer's execution source and node. SelectorEx | By Filters uses it.
 
 ## Tensor : Voxel Air Flow
 
@@ -121,8 +115,7 @@ with this tensor, and no PCGEx node that writes a sampled tensor vector to an at
 and surface flow have no replacement. No saved graph in the project, PCGUtils or the example project used the old
 node (byte search of every .uasset and .umap, 2026-12-03), so there is no redirect.
 
-Module: `PCGUtilsPCGExDynMeshInterop`, the interop module that already depended on PCGUtilsVoxel; it gained a
-dependency on `PCGExElementsTensors`. Classes: `UPCGUtilsExCreateTensorVoxelAirFlowSettings` (node),
+Module: `PCGUtilsPCGExInterop` (it was in `PCGUtilsPCGExDynMeshInterop` until that module was folded in, 2026-12-10). Classes: `UPCGUtilsExCreateTensorVoxelAirFlowSettings` (node),
 `UPCGUtilsExTensorVoxelAirFlowFactory`, `FPCGUtilsExTensorVoxelAirFlowOperation`.
 
 **Pins**, in order:
@@ -209,14 +202,6 @@ Tests (`PCGUtils.PCGExInterop.VoxelAirFlow.*`): `GoesAroundSolids`, `ShadowsSeal
 exposure checks went with the Cells output; the clashing-output-names case went with the output names). `Sampling`
 (inside, outside, solid, sealed, nearest, trilinear, potency, normalize, two sets, the stock PCGEx sampler) and `Node`
 (pin order, title, every attribute-name setting editable with a tooltip) are new. The interop palette test
-(`PCGUtils.Palette.PCGExDynMeshInterop`) checks the title and category. The old `PCGUtilsPerf.Voxel.AirFlow.Timings`
+(`PCGUtils.Palette.PCGExInterop`) checks the title and category. The old `PCGUtilsPerf.Voxel.AirFlow.Timings`
 benchmark was removed and not replaced; its last figures were 2.7 s for a 1.3M-cell terrain at one voxel per air cell
 (Development build).
-
-## Removed: the noise nodes (2026-11-30)
-
-`PainterEx | Noise`, `PointEx | Assign Value From Noise` and `Filter : Shaped Noise` (with their shared noise
-shaping code and tests) were removed. They stopped compiling against the PCGEx Noise3D API of 2026-11-30
-(`GenerateParallel`, `GetVector4` and the weights array changed) and never worked correctly. They are to be
-rebuilt against the new API; the last version is in git at commit `df3dca0`. A graph that used one shows a
-missing node.
