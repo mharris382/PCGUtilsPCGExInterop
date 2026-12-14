@@ -27,6 +27,7 @@ public class PCGUtilsPCGExInterop : ModuleRules
                 "PCGUtilsSelectors",
                 // PainterEx | Noise: PCGEx Noise3D definitions as a PCGUtils Painter.
                 "PCGExNoise3D",
+                "PCGUtilsDynMeshCore",
                 "PCGUtilsDynMesh",
                 "PCGUtilsPainter",
                 "GeometryScriptingCore",
