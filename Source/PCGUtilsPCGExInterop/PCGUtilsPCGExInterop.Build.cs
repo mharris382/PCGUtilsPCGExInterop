@@ -45,6 +45,7 @@ public class PCGUtilsPCGExInterop : ModuleRules
                 "GeometryFramework",
                 "PCGGeometryScriptInterop",
                 // The SelectorEx tests build GC selections and resolve them.
+                "PCGUtilsGeometryCollection",
                 "PCGUtilsFracture",
                 "DataflowCore"
             }
