@@ -26,7 +26,7 @@ namespace PCGUtilsExTensorVoxelAirFlow
  * Voxel | Air Flow node's; the sampling settings are new.
  */
 USTRUCT(BlueprintType)
-struct PCGUTILSPCGEXINTEROP_API FPCGUtilsExTensorVoxelAirFlowConfig : public FPCGExTensorConfigBase
+struct PCGKITCHENPCGEXINTEROP_API FPCGUtilsExTensorVoxelAirFlowConfig : public FPCGExTensorConfigBase
 {
 	GENERATED_BODY()
 
@@ -128,7 +128,7 @@ struct PCGUTILSPCGEXINTEROP_API FPCGUtilsExTensorVoxelAirFlowConfig : public FPC
 };
 
 /** The solved air of every voxel set on the Voxels pin. Immutable once the node has run; shared by every operation. */
-struct PCGUTILSPCGEXINTEROP_API FPCGUtilsExVoxelAirFlowSnapshot
+struct PCGKITCHENPCGEXINTEROP_API FPCGUtilsExVoxelAirFlowSnapshot
 {
 	TArray<PCGUtilsExVoxelAirFlow::FFlowField> Fields;
 };
@@ -140,12 +140,12 @@ namespace PCGUtilsExTensorVoxelAirFlow
 	 * normalized to Normalized Length, times Potency), with Effectors = the number of sets that contributed and
 	 * Weight = Tensor Weight, then the sampling mutations. No set reaches it: an empty sample (Effectors 0).
 	 */
-	PCGUTILSPCGEXINTEROP_API PCGExTensor::FTensorSample SampleSnapshot(
+	PCGKITCHENPCGEXINTEROP_API PCGExTensor::FTensorSample SampleSnapshot(
 		const FPCGUtilsExVoxelAirFlowSnapshot& InSnapshot, const FPCGUtilsExTensorVoxelAirFlowConfig& InConfig, const FTransform& InProbe);
 }
 
 /** Samples the solved air of a Voxel Air Flow tensor. Thread safe: the snapshot is immutable. */
-class PCGUTILSPCGEXINTEROP_API FPCGUtilsExTensorVoxelAirFlowOperation : public PCGExTensorOperation
+class PCGKITCHENPCGEXINTEROP_API FPCGUtilsExTensorVoxelAirFlowOperation : public PCGExTensorOperation
 {
 public:
 	FPCGUtilsExTensorVoxelAirFlowConfig Config;
@@ -155,7 +155,7 @@ public:
 };
 
 UCLASS(BlueprintType, ClassGroup=(Procedural), Category="PCGEx|Data")
-class PCGUTILSPCGEXINTEROP_API UPCGUtilsExTensorVoxelAirFlowFactory : public UPCGExTensorFactoryData
+class PCGKITCHENPCGEXINTEROP_API UPCGUtilsExTensorVoxelAirFlowFactory : public UPCGExTensorFactoryData
 {
 	GENERATED_BODY()
 
@@ -188,7 +188,7 @@ protected:
  */
 UCLASS(BlueprintType, ClassGroup=(Procedural), Category="PCGEx|Tensors|Params",
 	meta=(Keywords="tensor voxel voxels air flow wind field vector velocity breeze drift shelter wake turbulence curl"))
-class PCGUTILSPCGEXINTEROP_API UPCGUtilsExCreateTensorVoxelAirFlowSettings : public UPCGExTensorFactoryProviderSettings
+class PCGKITCHENPCGEXINTEROP_API UPCGUtilsExCreateTensorVoxelAirFlowSettings : public UPCGExTensorFactoryProviderSettings
 {
 	GENERATED_BODY()
 

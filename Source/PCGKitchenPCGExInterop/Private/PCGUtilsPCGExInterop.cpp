@@ -19,4 +19,4 @@ void FPCGUtilsPCGExInteropModule::ShutdownModule()
 	PCGSelectorExByFilters::UnregisterConversions();
 }
 
-IMPLEMENT_MODULE(FPCGUtilsPCGExInteropModule, PCGUtilsPCGExInterop)
+IMPLEMENT_MODULE(FPCGUtilsPCGExInteropModule, PCGKitchenPCGExInterop)

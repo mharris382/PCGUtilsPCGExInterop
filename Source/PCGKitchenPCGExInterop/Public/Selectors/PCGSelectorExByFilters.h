@@ -16,7 +16,7 @@ class UPCGExPointFilterFactoryData;
  * Docs/PCGUtilsSelectors.md in PCGUtils) and this runs the filters on those points.
  */
 UCLASS(ClassGroup=(Procedural))
-class PCGUTILSPCGEXINTEROP_API UPCGUtilsExFilterPointSelectorData : public UPCGUtilsPointSelectorData
+class PCGKITCHENPCGEXINTEROP_API UPCGUtilsExFilterPointSelectorData : public UPCGUtilsPointSelectorData
 {
 	GENERATED_BODY()
 
@@ -49,7 +49,7 @@ namespace PCGSelectorExByFiltersPins
  */
 UCLASS(BlueprintType, ClassGroup=(Procedural), Category="PCGUtils|Selectors",
 	meta=(Keywords="Selector SelectorEx PCGEx Filter Filters Uber Point Points Predicate"))
-class PCGUTILSPCGEXINTEROP_API UPCGSelectorExByFiltersSettings : public UPCGUtilsPointSelectorProviderSettings
+class PCGKITCHENPCGEXINTEROP_API UPCGSelectorExByFiltersSettings : public UPCGUtilsPointSelectorProviderSettings
 {
 	GENERATED_BODY()
 
@@ -77,8 +77,8 @@ namespace PCGSelectorExByFilters
 	 * node when it is wired onto a Voxel Selector, DynMesh Selector or GC Selection pin. Called by the module at
 	 * startup; idempotent.
 	 */
-	PCGUTILSPCGEXINTEROP_API void RegisterConversions();
+	PCGKITCHENPCGEXINTEROP_API void RegisterConversions();
 
 	/** Removes what RegisterConversions added. Called by the module at shutdown. */
-	PCGUTILSPCGEXINTEROP_API void UnregisterConversions();
+	PCGKITCHENPCGEXINTEROP_API void UnregisterConversions();
 }

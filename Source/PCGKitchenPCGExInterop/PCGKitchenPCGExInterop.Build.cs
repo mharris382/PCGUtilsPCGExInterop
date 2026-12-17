@@ -3,13 +3,13 @@
 using UnrealBuildTool;
 
 /**
- * The bridge between PCGUtils and PCGExtendedToolkit. Everything in it needs both: a conversion that lets one
+ * The bridge between PCGKitchen and PCGExtendedToolkit. Everything in it needs both: a conversion that lets one
  * plugin's data plug into the other's pins, or a feature built from both libraries (Tensor : Voxel Air Flow).
  * A node that only needs one of the two belongs in that plugin, or in the project that uses it.
  */
-public class PCGUtilsPCGExInterop : ModuleRules
+public class PCGKitchenPCGExInterop : ModuleRules
 {
-    public PCGUtilsPCGExInterop(ReadOnlyTargetRules Target) : base(Target)
+    public PCGKitchenPCGExInterop(ReadOnlyTargetRules Target) : base(Target)
     {
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 
@@ -20,20 +20,20 @@ public class PCGUtilsPCGExInterop : ModuleRules
                 "CoreUObject",
                 "Engine",
                 "PCG",
-                "PCGUtilsCore",
+                "PCGKitchenCore",
                 "PCGExCore",
-                // SelectorEx | By Filters: PCGEx filters as a PCGUtils Selector.
+                // SelectorEx | By Filters: PCGEx filters as a PCGKitchen Selector.
                 "PCGExFilters",
-                "PCGUtilsSelectors",
-                // PainterEx | Noise: PCGEx Noise3D definitions as a PCGUtils Painter.
+                "PCGKitchenSelectors",
+                // PainterEx | Noise: PCGEx Noise3D definitions as a PCGKitchen Painter.
                 "PCGExNoise3D",
-                "PCGUtilsDynMeshCore",
-                "PCGUtilsDynMesh",
-                "PCGUtilsPainter",
+                "PCGKitchenDynMeshCore",
+                "PCGKitchenDynMesh",
+                "PCGKitchenPainter",
                 "GeometryScriptingCore",
-                // Tensor : Voxel Air Flow: a PCGEx tensor solved from PCGUtils voxel sets.
+                // Tensor : Voxel Air Flow: a PCGEx tensor solved from PCGKitchen voxel sets.
                 "PCGExElementsTensors",
-                "PCGUtilsVoxel"
+                "PCGKitchenVoxel"
             }
         );
 
@@ -45,13 +45,13 @@ public class PCGUtilsPCGExInterop : ModuleRules
                 "GeometryFramework",
                 "PCGGeometryScriptInterop",
                 // The SelectorEx tests build GC selections and resolve them.
-                "PCGUtilsGeometryCollection",
-                "PCGUtilsFracture",
+                "PCGKitchenGeometryCollection",
+                "PCGKitchenFracture",
                 "DataflowCore"
             }
         );
 
-        // The GC selector headers reached through PCGUtilsSelectors name FGeometryCollection, which lives in Chaos.
+        // The GC selector headers reached through PCGKitchenSelectors name FGeometryCollection, which lives in Chaos.
         SetupModulePhysicsSupport(Target);
     }
 }

@@ -95,7 +95,7 @@ namespace PCGUtilsExVoxelAirFlow
 	 * The solved air around one voxel set. Immutable once Solve returns; sampling is thread safe.
 	 * Air cell c (absolute air-cell index) covers voxels c * AirCellVoxels .. c * AirCellVoxels + AirCellVoxels - 1.
 	 */
-	struct PCGUTILSPCGEXINTEROP_API FFlowField
+	struct PCGKITCHENPCGEXINTEROP_API FFlowField
 	{
 		FTransform GridToWorld = FTransform::Identity;
 		FVector VoxelSize = FVector(100.0);
@@ -165,6 +165,6 @@ namespace PCGUtilsExVoxelAirFlow
 	 * with no sources; an air box larger than MaxAirCells). bHasSourceData says whether the Sources pin had data at
 	 * all (zero wind is allowed then, even when every source turned out to have no effect).
 	 */
-	PCGUTILSPCGEXINTEROP_API bool Solve(const FPCGVoxelGrid& Grid, TConstArrayView<FSource> Sources, bool bHasSourceData,
+	PCGKITCHENPCGEXINTEROP_API bool Solve(const FPCGVoxelGrid& Grid, TConstArrayView<FSource> Sources, bool bHasSourceData,
 		const FSolveParams& Params, FFlowField& OutField, FText& OutError);
 }

@@ -65,7 +65,7 @@ namespace PCGUtilsPCGExInteropPalette
 
 	TArray<FEntry> CollectEntries()
 	{
-		static const FString Package = TEXT("/Script/PCGUtilsPCGExInterop");
+		static const FString Package = TEXT("/Script/PCGKitchenPCGExInterop");
 
 		TArray<FEntry> Entries;
 		for (TObjectIterator<UClass> It; It; ++It)
@@ -125,7 +125,7 @@ bool FPCGUtilsPCGExInteropPaletteTest::RunTest(const FString&)
 	}
 
 	// The category of a PCGUtils Painter, found by name: Painter | Blend.
-	const UClass* PainterBlendClass = FindObject<UClass>(nullptr, TEXT("/Script/PCGUtilsPainter.PCGDynMeshPainterMathProviderSettings"));
+	const UClass* PainterBlendClass = FindObject<UClass>(nullptr, TEXT("/Script/PCGKitchenPainter.PCGDynMeshPainterMathProviderSettings"));
 	if (!TestNotNull(TEXT("The PCGUtils Painter | Blend class is loaded"), PainterBlendClass))
 	{
 		return false;

@@ -25,14 +25,14 @@ namespace PCGUtilsExFilterRunner
 	 * The filter kinds that can run on plain points: point, data (collection) and filter groups, exactly PCGEx's own
 	 * PCGExFactories::PointFilters() set. Cluster (vtx/edge) filters are not in it: they need a cluster.
 	 */
-	PCGUTILSPCGEXINTEROP_API const TSet<FPCGDataTypeBaseId>& PointFilterTypes();
+	PCGKITCHENPCGEXINTEROP_API const TSet<FPCGDataTypeBaseId>& PointFilterTypes();
 
 	/**
 	 * Collects the filters on PinLabel of InContext. Logs, on the graph and naming the input index, each input that is
 	 * not a PCGEx filter, and each that is a cluster filter; logs when the pin has no filter at all. False on any of
 	 * those (nothing usable is returned then, so a partly wrong stack never silently selects something else).
 	 */
-	PCGUTILSPCGEXINTEROP_API bool GatherPointFilters(FPCGContext* InContext, FName PinLabel, const FText& NodeTitle,
+	PCGKITCHENPCGEXINTEROP_API bool GatherPointFilters(FPCGContext* InContext, FName PinLabel, const FText& NodeTitle,
 		TArray<TObjectPtr<const UPCGExPointFilterFactoryData>>& OutFilters);
 
 	/**
@@ -40,6 +40,6 @@ namespace PCGUtilsExFilterRunner
 	 * filter. Consumer may be null (tests). False (already logged on the graph, naming NodeTitle) when no filter
 	 * could initialize against the points. Points must stay alive for the call; an empty set passes trivially.
 	 */
-	PCGUTILSPCGEXINTEROP_API bool TestPoints(FPCGContext* Consumer, const TArray<TObjectPtr<const UPCGExPointFilterFactoryData>>& Filters,
+	PCGKITCHENPCGEXINTEROP_API bool TestPoints(FPCGContext* Consumer, const TArray<TObjectPtr<const UPCGExPointFilterFactoryData>>& Filters,
 		const UPCGBasePointData* Points, const FText& NodeTitle, TArray<int8>& OutResults);
 }

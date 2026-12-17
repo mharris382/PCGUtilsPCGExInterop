@@ -1,4 +1,4 @@
-# PCGUtils PCGEx Interop
+# PCGKitchen PCGEx Interop
 
 The bridge between PCGUtils and PCGExtendedToolkit (PCGEx). It depends on both plugins. PCGUtils itself stays
 independent of PCGEx, and this repository is not part of the standalone PCGUtils Fab distribution.

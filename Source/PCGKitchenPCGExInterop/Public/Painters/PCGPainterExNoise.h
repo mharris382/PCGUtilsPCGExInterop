@@ -14,7 +14,7 @@ class UPCGExNoise3DFactoryData;
 
 /** Immutable configuration for a Painter sampling a stack of PCGEx Noise3D definitions at every vertex. */
 UCLASS(BlueprintType, ClassGroup=(Procedural), Category="PCGUtils|DynMesh|Painters")
-class PCGUTILSPCGEXINTEROP_API UPCGPainterExNoiseFactoryData : public UPCGUtilsDynMeshPainterFactoryData
+class PCGKITCHENPCGEXINTEROP_API UPCGPainterExNoiseFactoryData : public UPCGUtilsDynMeshPainterFactoryData
 {
 	GENERATED_BODY()
 
@@ -55,7 +55,7 @@ namespace PCGPainterExNoisePins
  */
 UCLASS(BlueprintType, ClassGroup=(Procedural), Category="PCGUtils|DynMesh|Painters",
 	meta=(Keywords="DynMesh DynMeshEx PCGEx Painter noise uber perlin simplex worley fbm voronoi procedural texture convert"))
-class PCGUTILSPCGEXINTEROP_API UPCGPainterExNoiseProviderSettings : public UPCGUtilsDynMeshFactoryProviderSettings
+class PCGKITCHENPCGEXINTEROP_API UPCGPainterExNoiseProviderSettings : public UPCGUtilsDynMeshFactoryProviderSettings
 {
 	GENERATED_BODY()
 
@@ -106,8 +106,8 @@ namespace PCGPainterExNoise
 	 * the PCG editor inserts the node when a noise is wired onto a Painter pin (Paint Vertex Color, Painter | Blend,
 	 * ...) or a vertex value pin (Displace, ...). Called by the module at startup; idempotent.
 	 */
-	PCGUTILSPCGEXINTEROP_API void RegisterConversions();
+	PCGKITCHENPCGEXINTEROP_API void RegisterConversions();
 
 	/** Removes what RegisterConversions added. Called by the module at shutdown. */
-	PCGUTILSPCGEXINTEROP_API void UnregisterConversions();
+	PCGKITCHENPCGEXINTEROP_API void UnregisterConversions();
 }

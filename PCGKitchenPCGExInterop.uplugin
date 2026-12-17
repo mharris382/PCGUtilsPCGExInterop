@@ -2,8 +2,8 @@
     "FileVersion": 3,
     "Version": 1,
     "VersionName": "1.0",
-    "FriendlyName": "PCGUtils PCGEx Interop",
-    "Description": "The bridge between PCGUtils and PCGExtendedToolkit: conversions that let PCGEx filters and noises plug into PCGUtils Selector and Painter pins, and features that need both libraries.",
+    "FriendlyName": "PCGKitchen PCGEx Interop",
+    "Description": "The bridge between PCGKitchen and PCGExtendedToolkit: conversions that let PCGEx filters and noises plug into PCGKitchen Selector and Painter pins, and features that need both libraries.",
     "Category": "PCG",
     "CreatedBy": "Max Harris",
     "CreatedByURL": "",
@@ -17,14 +17,14 @@
     "Installed": false,
     "Modules": [
         {
-            "Name": "PCGUtilsPCGExInterop",
+            "Name": "PCGKitchenPCGExInterop",
             "Type": "Runtime",
             "LoadingPhase": "PostDefault"
         }
     ],
     "Plugins": [
         {
-            "Name": "PCGUtils",
+            "Name": "PCGKitchen",
             "Enabled": true
         },
         {
