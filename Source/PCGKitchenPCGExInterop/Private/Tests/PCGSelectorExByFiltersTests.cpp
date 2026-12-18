@@ -12,7 +12,7 @@
 #include "DynamicMesh/DynamicMesh3.h"
 #include "Elements/Edit/PCGPruneGeometryCollection.h"
 #include "Elements/PCGSelectorConversions.h"
-#include "Elements/PCGVoxelPattern.h"
+#include "Elements/PCGVoxelExtrude.h"
 #include "Elements/Selections/PCGBuildDynMeshSelection.h"
 #include "Factories/PCGUtilsDynMeshSelectionFactory.h"
 #include "Factories/PCGUtilsGeometryCollectionSelectionFactory.h"
@@ -56,7 +56,7 @@ namespace PCGSelectorExByFiltersTests
 	TArray<FSelectorExDomainCase> SelectorExDomainCases()
 	{
 		return {
-			{ TEXT("Voxel"), FPCGVoxelSelectorDataTypeInfo::AsId(), UPCGSelectorToVoxelSettings::StaticClass(), UPCGVoxelPatternSettings::StaticClass() },
+			{ TEXT("Voxel"), FPCGVoxelSelectorDataTypeInfo::AsId(), UPCGSelectorToVoxelSettings::StaticClass(), UPCGVoxelExtrudeSettings::StaticClass() },
 			{ TEXT("DynMesh"), FPCGUtilsDynMeshSelectionFactoryDataTypeInfo::AsId(), UPCGSelectorToDynMeshSettings::StaticClass(), UPCGBuildDynMeshSelectionSettings::StaticClass() },
 			{ TEXT("GC"), FPCGUtilsGeometryCollectionSelectionFactoryDataTypeInfo::AsId(), UPCGSelectorToGCSettings::StaticClass(), UPCGPruneGeometryCollectionSettings::StaticClass() },
 		};
